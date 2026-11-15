@@ -83,6 +83,7 @@ var valueFlags = map[string]bool{
 	"cxxflags":                 true,
 	"ldflags":                  true,
 	"asflags":                  true,
+	"javacflags":               true,
 	"java-encoding":            true,
 	"art-target-codegen-archs": true,
 	"art-host-codegen-archs":   true,
@@ -375,6 +376,7 @@ func printUsage(out io.Writer, argv0 string) {
 	fmt.Fprintf(out, "  -prebuilt-jars PATHS       Colon-delimited directories or files containing prebuilt JARs\n")
 	fmt.Fprintf(out, "  -extra-jars PATHS          Colon-delimited extra JAR files or directories to inject\n")
 	fmt.Fprintf(out, "  -android-jar PATH          Explicit path to SDK android.jar (or via $ANDROID_JAR)\n")
+	fmt.Fprintf(out, "  -javacflags FLAGS          Extra flags passed to javac compilation (or via $JAVACFLAGS)\n")
 	fmt.Fprintf(out, "  -java-encoding ENC         Character encoding for Java compilation (default: \"UTF-8\", or via $JAVA_ENCODING)\n\n")
 
 	fmt.Fprintf(out, "Rust and Cargo options (bp2cargo):\n")
@@ -608,6 +610,8 @@ func main() {
 	flag.Var(&platformClasspathFlags, "platform-classpath", "Colon-delimited JAR paths applied to platform modules without sdk_version (or via $PLATFORM_CLASSPATH)")
 	flag.Var(&platformClasspathFlags, "platform-jars", "Alias for -platform-classpath")
 	flag.StringVar(&androidJarPath, "android-jar", "", "Explicit path to SDK android.jar (or via $ANDROID_JAR)")
+	var javacflags string
+	flag.StringVar(&javacflags, "javacflags", "", "Extra flags passed to javac compilation (or via $JAVACFLAGS)")
 
 	// 4. Rust and Cargo Hybrid Options (bp2cargo)
 	flag.BoolVar(&cargo, "cargo", cargoDefault, "Enable Cargo hybrid engine (default: on when invoked as bp2cargo)")
@@ -1329,6 +1333,15 @@ func main() {
 	if androidJarPath != "" {
 		opts.AndroidJarPath = androidJarPath
 	}
+	var extraJavacflags []string
+	if javacflags != "" {
+		extraJavacflags = strings.Fields(javacflags)
+	} else if envJF := os.Getenv("JAVACFLAGS"); envJF != "" {
+		extraJavacflags = strings.Fields(envJF)
+	} else if envJF := os.Getenv("JAVAC_FLAGS"); envJF != "" {
+		extraJavacflags = strings.Fields(envJF)
+	}
+	opts.ExtraJavacflags = extraJavacflags
 
 	if envCargo := os.Getenv("CARGO"); envCargo != "" && cargoPath == "cargo" {
 		cargoPath = envCargo

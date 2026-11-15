@@ -1327,6 +1327,25 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 		}
 	}
 
+	var idirafterIncs []string
+	parseIdirafter := func(flags []string) {
+		for i := 0; i < len(flags); i++ {
+			f := flags[i]
+			if f == "-idirafter" && i+1 < len(flags) && flags[i+1] != "" {
+				idirafterIncs = append(idirafterIncs, "-idirafter "+flags[i+1])
+				i++
+			} else if strings.HasPrefix(f, "-idirafter=") {
+				idirafterIncs = append(idirafterIncs, "-idirafter "+strings.TrimPrefix(f, "-idirafter="))
+			} else if strings.HasPrefix(f, "-idirafter") && len(f) > len("-idirafter") {
+				idirafterIncs = append(idirafterIncs, "-idirafter "+strings.TrimPrefix(f, "-idirafter"))
+			}
+		}
+	}
+	parseIdirafter(cliCppflags)
+	parseIdirafter(cliCflags)
+	parseIdirafter(g.opts.EnvCppflags)
+	parseIdirafter(g.opts.EnvCflags)
+
 	// Tier 0: Explicit CLI user includes.
 	// For C++ compilation (cxx_compile), -cppflags includes precede -cflags includes.
 	// For C compilation (cc_compile), -cflags includes precede -cppflags includes.
@@ -1424,7 +1443,11 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 			// and a stale tree copy shadows it via -I (searched first),
 			// breaking every C++ TU with undeclared-identifier errors
 			// inside libc++'s own headers under new clang.
-			if base := filepath.Base(dir); base == "libcxx" || base == "libcxxabi" {
+			base := filepath.Base(dir)
+			if base == "libcxx" || base == "libcxxabi" {
+				continue
+			}
+			if g.opts.SysrootDir != "" && (base == "libc" || strings.Contains(dir, "bionic/libc")) {
 				continue
 			}
 			for _, sub := range []string{"include", "header_only_include", "include_jni", "util/include"} {
@@ -1484,8 +1507,9 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 		filteredTier4 = append(filteredTier4, inc)
 	}
 
-	// Include precedence hierarchy: Tier 0 (CLI user includes) > Tier 2 (Module & user includes) > Tier 3 (Tree dependencies) > Tier 4 (VNDK snapshots) > Tier 1 (Sysroot & APEX fallback)
+	// Include precedence hierarchy: Tier 0 (CLI user includes) > Tier 2 (Module & user includes) > Tier 3 (Tree dependencies) > Tier 4 (VNDK snapshots) > Tier 1 (Sysroot & APEX fallback) > idirafter fallback
 	combined := append(append(append(append(tier0, tier2...), tier3...), filteredTier4...), tier1...)
+	combined = append(combined, idirafterIncs...)
 
 	filtered := combined[:0]
 	for _, e := range combined {
@@ -2248,14 +2272,12 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 		if clean == "sqlite" {
 			clean = "sqlite3"
 		}
-		if g.isHostModule(mod) {
-			if clean == "protobuf-cpp-full" {
-				clean = "protobuf"
-			} else if clean == "protobuf-cpp-lite" {
-				clean = "protobuf-lite"
-			} else if clean == "c++fs" {
-				continue
-			}
+		if clean == "protobuf-cpp-full" || clean == "protobuf-cpp-full-ndk" {
+			clean = "protobuf"
+		} else if clean == "protobuf-cpp-lite" || clean == "protobuf-cpp-lite-ndk" {
+			clean = "protobuf-lite"
+		} else if clean == "c++fs" {
+			continue
 		}
 		libs = append(libs, "-l"+clean)
 	}
@@ -2266,14 +2288,12 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 		if clean == "sqlite" {
 			clean = "sqlite3"
 		}
-		if g.isHostModule(mod) {
-			if clean == "protobuf-cpp-full" {
-				clean = "protobuf"
-			} else if clean == "protobuf-cpp-lite" {
-				clean = "protobuf-lite"
-			} else if clean == "c++fs" {
-				continue
-			}
+		if clean == "protobuf-cpp-full" || clean == "protobuf-cpp-full-ndk" {
+			clean = "protobuf"
+		} else if clean == "protobuf-cpp-lite" || clean == "protobuf-cpp-lite-ndk" {
+			clean = "protobuf-lite"
+		} else if clean == "c++fs" {
+			continue
 		}
 		if archive, ok := g.staticArchiveFor(lib, mod); ok {
 			libs = append(libs, "-l:"+archive)

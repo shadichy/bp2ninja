@@ -4351,5 +4351,90 @@ func TestCcObjectSingleOutputAndGenruleInputs(t *testing.T) {
 	}
 }
 
+func TestJavacFlagsAndExtraJavacflags(t *testing.T) {
+	var buf bytes.Buffer
+	nw := ninja.NewWriter(&buf)
+	opts := DefaultOptions(".", "out")
+	opts.ExtraJavacflags = []string{"--add-exports=java.base/sun.security.x509=ALL-UNNAMED"}
+	gen := New(opts, nw, nil)
+
+	mod := &eval.EvaluatedModule{
+		Type: "java_library",
+		Name: "conscrypt_test",
+		Properties: map[string]interface{}{
+			"name":       "conscrypt_test",
+			"srcs":       []interface{}{"A.java"},
+			"javacflags": []interface{}{"-Xlint:all"},
+		},
+	}
+
+	if err := gen.Generate([]*eval.EvaluatedModule{mod}); err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+
+	content := buf.String()
+	if !strings.Contains(content, "-Xlint:all --add-exports=java.base/sun.security.x509=ALL-UNNAMED") {
+		t.Errorf("Expected javacflags in javac_compile command, got:\n%s", content)
+	}
+}
+
+func TestIdirafterPrecedence(t *testing.T) {
+	var buf bytes.Buffer
+	nw := ninja.NewWriter(&buf)
+	opts := DefaultOptions(".", "out")
+	opts.CliCflags = []string{"-I/tier0/include", "-idirafter", "/apex/include"}
+	gen := New(opts, nw, nil)
+
+	mod := &eval.EvaluatedModule{
+		Type: "cc_library",
+		Name: "libfoo",
+		Properties: map[string]interface{}{
+			"name": "libfoo",
+			"srcs": []interface{}{"foo.c"},
+		},
+	}
+
+	if err := gen.Generate([]*eval.EvaluatedModule{mod}); err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+
+	content := buf.String()
+	if !strings.Contains(content, "-idirafter /apex/include") {
+		t.Errorf("Expected -idirafter /apex/include in includes, got:\n%s", content)
+	}
+	idxTier0 := strings.Index(content, "-I/tier0/include")
+	idxIdir := strings.Index(content, "-idirafter /apex/include")
+	if idxTier0 == -1 || idxIdir == -1 || idxTier0 > idxIdir {
+		t.Errorf("Expected -I/tier0/include before -idirafter /apex/include, got:\n%s", content)
+	}
+}
+
+func TestProtobufNdkAlias(t *testing.T) {
+	var buf bytes.Buffer
+	nw := ninja.NewWriter(&buf)
+	opts := DefaultOptions(".", "out")
+	gen := New(opts, nw, nil)
+
+	mod := &eval.EvaluatedModule{
+		Type: "cc_library",
+		Name: "libbar",
+		Properties: map[string]interface{}{
+			"name":        "libbar",
+			"srcs":        []interface{}{"bar.c"},
+			"shared_libs": []interface{}{"libprotobuf-cpp-lite-ndk"},
+		},
+	}
+
+	if err := gen.Generate([]*eval.EvaluatedModule{mod}); err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+
+	content := buf.String()
+	if !strings.Contains(content, "-lprotobuf-lite") {
+		t.Errorf("Expected -lprotobuf-lite for libprotobuf-cpp-lite-ndk, got:\n%s", content)
+	}
+}
+
+
 
 

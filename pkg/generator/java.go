@@ -1289,6 +1289,14 @@ func (g *Generator) compileJavaKotlin(mod *eval.EvaluatedModule, jarTarget strin
 			extraKtSources += " @" + classesDir + "/srcjar.list"
 		}
 
+		var extraJavac []string
+		extraJavac = append(extraJavac, mod.GetStringList("javacflags")...)
+		extraJavac = append(extraJavac, g.opts.ExtraJavacflags...)
+		javacFlagsArg := ""
+		if len(extraJavac) > 0 {
+			javacFlagsArg = strings.Join(extraJavac, " ") + " "
+		}
+
 		if len(ktSrcs) > 0 && hasPlugins {
 			kaptJar := g.resolveKaptJar()
 			if kaptJar != "" {
@@ -1417,7 +1425,7 @@ func (g *Generator) compileJavaKotlin(mod *eval.EvaluatedModule, jarTarget strin
 					"$kotlinc " + ktFlagsArg + "-d " + classOutDir + " " + cpArg + ktFiles + extraKtSources + " @" + genList + " && " +
 					"cat " + aptSourcesList + " " + genList + " | sort -u | grep -v " + kaptStubsDir + " > " + javacList + " || true && " +
 					"if [ -s " + javacList + " ]; then " +
-					"$javac -encoding " + encoding + " -source 17 -target 17 -Xlint:-options " + sysModulesArg + patchModuleArg + "-proc:none -d " + classOutDir + " -cp " + javacCp + " @" + javacList + "; " +
+					"$javac -encoding " + encoding + " -source 17 -target 17 -Xlint:-options " + javacFlagsArg + sysModulesArg + patchModuleArg + "-proc:none -d " + classOutDir + " -cp " + javacCp + " @" + javacList + "; " +
 					"fi && " +
 					"$jar cf " + compileTarget + " -C " + classOutDir + " ."
 			}
@@ -1460,7 +1468,7 @@ func (g *Generator) compileJavaKotlin(mod *eval.EvaluatedModule, jarTarget strin
 				cmd = envPrefix + "rm -rf " + classOutDir + " && mkdir -p " + classOutDir + " " + classesDir + " && " + aidlGenCmd + srcjarExtractCmd + protoGenCmd +
 					"$kotlinc " + ktFlagsArg + "-d " + classOutDir + " " + cpArg + ktFiles + extraKtSources + " && " +
 					splitJavaCmd +
-					"$javac -encoding " + encoding + " -source 17 -target 17 -Xlint:-options " + sysModulesArg + patchModuleArg + "-d " + classOutDir + " -cp " + javacCp + javaFiles + aidlJavaArg + srcjarJavaArg + protoJavaArg +
+					"$javac -encoding " + encoding + " -source 17 -target 17 -Xlint:-options " + javacFlagsArg + sysModulesArg + patchModuleArg + "-d " + classOutDir + " -cp " + javacCp + javaFiles + aidlJavaArg + srcjarJavaArg + protoJavaArg +
 					" && $jar cf " + compileTarget + " -C " + classOutDir + " ."
 			} else {
 				// Pure Java compilation
@@ -1479,7 +1487,7 @@ func (g *Generator) compileJavaKotlin(mod *eval.EvaluatedModule, jarTarget strin
 					apArgs += "-s " + srcgenDir + " "
 				}
 				cmd = envPrefix + "rm -rf " + classOutDir + " && mkdir -p " + classOutDir + " " + classesDir + " " + srcgenDir + " && " + aidlGenCmd + srcjarExtractCmd + protoGenCmd +
-					"$javac -encoding " + encoding + " -source 17 -target 17 -Xlint:-options " + sysModulesArg + patchModuleArg + "-d " + classOutDir + " " + cpArg + apArgs + javaFiles + aidlJavaArg + srcjarJavaArg + protoJavaArg +
+					"$javac -encoding " + encoding + " -source 17 -target 17 -Xlint:-options " + javacFlagsArg + sysModulesArg + patchModuleArg + "-d " + classOutDir + " " + cpArg + apArgs + javaFiles + aidlJavaArg + srcjarJavaArg + protoJavaArg +
 					" && $jar cf " + compileTarget + " -C " + classOutDir + " ."
 			}
 		}

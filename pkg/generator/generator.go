@@ -81,9 +81,10 @@ type Options struct {
 	BindgenPath  string // bindgen CLI binary path
 
 	// Platform sysroot and ABI controls
-	SkipAbiLevel   int    // Skip base ABI libraries at or below this level
-	DisableSkipAbis bool   // Disable skipping base ABI libraries (force APEX resolution)
-	JavaEncoding   string // Default Java source encoding (default: UTF-8)
+	SkipAbiLevel    int      // Skip base ABI libraries at or below this level
+	DisableSkipAbis bool     // Disable skipping base ABI libraries (force APEX resolution)
+	JavaEncoding    string   // Default Java source encoding (default: UTF-8)
+	ExtraJavacflags []string // Extra flags passed to javac compilation (or via $JAVACFLAGS)
 
 	// VNDK options
 	Vndk    bool   // Enable VNDK snapshot headers and discovery (default: false)
@@ -1782,7 +1783,7 @@ func (g *Generator) emitStandardRules() error {
 	// AIDL C++ codegen
 	if err := g.nw.Rule(ninja.Rule{
 		Name:          "aidl_cpp",
-		Command:       "mkdir -p $header_dir $out_dir && $aidl --lang=cpp $optional_flags -h $header_dir -o $out_dir $imports $in",
+		Command:       "mkdir -p $header_dir $out_dir out && $aidl --lang=cpp $optional_flags -h $header_dir -o $out_dir $imports $in",
 		Description:   "AIDL_CPP $out",
 		RestatContent: g.opts.Siso,
 	}); err != nil {
@@ -1792,7 +1793,7 @@ func (g *Generator) emitStandardRules() error {
 	// AIDL NDK codegen
 	if err := g.nw.Rule(ninja.Rule{
 		Name:          "aidl_ndk",
-		Command:       "mkdir -p $header_dir $out_dir && $aidl --lang=ndk $optional_flags -h $header_dir -o $out_dir $imports $in",
+		Command:       "mkdir -p $header_dir $out_dir out && $aidl --lang=ndk $optional_flags -h $header_dir -o $out_dir $imports $in",
 		Description:   "AIDL_NDK $out",
 		RestatContent: g.opts.Siso,
 	}); err != nil {

@@ -30,6 +30,23 @@ func extractAidlPackage(path string) string {
 	return ""
 }
 
+func (g *Generator) aidlOutputRelPath(f string) string {
+	absPath := f
+	if !filepath.IsAbs(absPath) && g.opts.TopDir != "" {
+		absPath = filepath.Join(g.opts.TopDir, f)
+	}
+	pkg := extractAidlPackage(absPath)
+	if pkg == "" && absPath != f {
+		pkg = extractAidlPackage(f)
+	}
+	if pkg != "" {
+		pkgPath := strings.ReplaceAll(pkg, ".", "/")
+		base := strings.TrimSuffix(filepath.Base(f), ".aidl")
+		return filepath.Join(pkgPath, base)
+	}
+	return strings.TrimSuffix(f, ".aidl")
+}
+
 // generateAidlInterface implements the upstream `aidl_interface` module type (system/tools/aidl/build/aidl_interface.go):
 // translates .aidl interface definitions into Java, C++, NDK, and Rust bindings, registering companion
 // libraries and versioned target aliases.
@@ -249,7 +266,7 @@ func (g *Generator) generateAidlInterface(mod *eval.EvaluatedModule) ([]string, 
 		var objs []string
 		objDir := g.objDir(cppModName)
 		for _, f := range aidlFiles {
-			rel := strings.TrimSuffix(f, ".aidl")
+			rel := g.aidlOutputRelPath(f)
 			genCpps = append(genCpps, filepath.Join(genDir, rel+".cpp"))
 			objs = append(objs, filepath.Join(objDir, filepath.Base(rel)+".o"))
 		}
@@ -338,7 +355,7 @@ func (g *Generator) generateAidlInterface(mod *eval.EvaluatedModule) ([]string, 
 		var objs []string
 		objDir := g.objDir(ndkModName)
 		for _, f := range aidlFiles {
-			rel := strings.TrimSuffix(f, ".aidl")
+			rel := g.aidlOutputRelPath(f)
 			genCpps = append(genCpps, filepath.Join(genDir, rel+".cpp"))
 			objs = append(objs, filepath.Join(objDir, filepath.Base(rel)+".o"))
 		}

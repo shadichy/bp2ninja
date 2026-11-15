@@ -285,7 +285,7 @@ func (g *Generator) generateAidlInterface(mod *eval.EvaluatedModule) ([]string, 
 		}
 
 		// Compile generated C++
-		includes := dedup(append(g.resolveIncludeDirs(mod), "-I"+hdrDir, "-I"+genDir))
+		includes := dedup(append(g.resolveIncludeDirs(mod, true), "-I"+hdrDir, "-I"+genDir))
 		compileVars := map[string]string{
 			"includes": shellJoin(includes),
 		}
@@ -374,7 +374,7 @@ func (g *Generator) generateAidlInterface(mod *eval.EvaluatedModule) ([]string, 
 		}
 
 		// Compile generated NDK C++
-		includes := dedup(append(g.resolveIncludeDirs(mod), "-I"+hdrDir, "-I"+genDir))
+		includes := dedup(append(g.resolveIncludeDirs(mod, true), "-I"+hdrDir, "-I"+genDir))
 		compileVars := map[string]string{
 			"includes": shellJoin(includes),
 		}

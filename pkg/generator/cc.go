@@ -2446,6 +2446,22 @@ func (g *Generator) resolveStaticLibPath(name string) string {
 	if !strings.HasPrefix(libName, "lib") {
 		libName = "lib" + libName
 	}
+
+	// Check if prebuilt archive exists in sysroot or /apex
+	var candidates []string
+	if g.opts.SysrootDir != "" {
+		for _, sub := range []string{archLibSub(g.opts.TargetArch), "lib64", "lib"} {
+			candidates = append(candidates, filepath.Join(g.opts.SysrootDir, sub, libName+".a"))
+			candidates = append(candidates, filepath.Join(g.opts.SysrootDir, "usr", sub, libName+".a"))
+		}
+	}
+	candidates = append(candidates, filepath.Join("/apex", "lib64", libName+".a"), filepath.Join("/apex", "lib", libName+".a"))
+	for _, cand := range candidates {
+		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+			return cand
+		}
+	}
+
 	return filepath.Join(g.libDir(), libName+".a")
 }
 

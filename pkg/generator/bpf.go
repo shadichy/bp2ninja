@@ -37,13 +37,13 @@ func (g *Generator) generateBpf(mod *eval.EvaluatedModule) ([]string, error) {
 		"-nostdlibinc",
 		"-no-canonical-prefixes",
 		"-O2", "-Wall", "-Wextra",
-		"-isystem", "bionic/libc/include",
-		"-isystem", "bionic/libc/kernel/uapi",
-		"-isystem", "bionic/libc/kernel/uapi/asm-arm64",
-		"-isystem", "bionic/libc/kernel/android/uapi",
-		"-I", "packages/modules/Connectivity/bpf/headers/include",
-		"-I", "system/core/libcutils/include",
-		"-I", modDirOrDot(mod.Dir),
+		"-isystembionic/libc/include",
+		"-isystembionic/libc/kernel/uapi",
+		"-isystembionic/libc/kernel/uapi/asm-arm64",
+		"-isystembionic/libc/kernel/android/uapi",
+		"-Ipackages/modules/Connectivity/bpf/headers/include",
+		"-Isystem/core/libcutils/include",
+		"-I" + modDirOrDot(mod.Dir),
 	}
 	if g.opts.SysrootDir != "" {
 		cflags = append(cflags,
@@ -64,14 +64,14 @@ func (g *Generator) generateBpf(mod *eval.EvaluatedModule) ([]string, error) {
 		if mod.Dir != "" && mod.Dir != "." && !filepath.IsAbs(dir) {
 			incPath = filepath.Clean(filepath.Join(mod.Dir, dir))
 		}
-		cflags = append(cflags, "-I", incPath)
+		cflags = append(cflags, "-I"+incPath)
 	}
 	for _, dir := range mod.GetStringList("include_dirs") {
 		incPath := dir
 		if g.opts.TopDir != "" && g.opts.TopDir != "." && !filepath.IsAbs(dir) {
 			incPath = filepath.Join(g.opts.TopDir, dir)
 		}
-		cflags = append(cflags, "-I", incPath)
+		cflags = append(cflags, "-I"+incPath)
 	}
 	cflags = append(cflags, mod.GetStringList("cflags")...)
 	cflags = append(cflags, g.opts.ExtraCflags...)

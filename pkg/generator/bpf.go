@@ -45,10 +45,30 @@ func (g *Generator) generateBpf(mod *eval.EvaluatedModule) ([]string, error) {
 		"-Isystem/core/libcutils/include",
 		"-I" + modDirOrDot(mod.Dir),
 	}
+	triple := "x86_64-linux-android"
+	switch g.opts.TargetArch {
+	case "arm64", "aarch64":
+		triple = "aarch64-linux-android"
+	case "arm":
+		triple = "arm-linux-androideabi"
+	case "x86":
+		triple = "i686-linux-android"
+	case "riscv64":
+		triple = "riscv64-linux-android"
+	}
+
 	if g.opts.SysrootDir != "" {
 		cflags = append(cflags,
 			"-I"+filepath.Join(g.opts.SysrootDir, "include"),
 			"-I"+filepath.Join(g.opts.SysrootDir, "usr", "include"),
+			"-I"+filepath.Join(g.opts.SysrootDir, "usr", "include", triple),
+			"-I/apex/include",
+			"-I/apex/include/bpf",
+		)
+	} else if g.opts.NDKDir != "" {
+		cflags = append(cflags,
+			"-I"+filepath.Join(g.opts.NDKDir, "toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"),
+			"-I"+filepath.Join(g.opts.NDKDir, "toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include", triple),
 			"-I/apex/include",
 			"-I/apex/include/bpf",
 		)

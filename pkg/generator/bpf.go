@@ -32,11 +32,16 @@ func (g *Generator) generateBpf(mod *eval.EvaluatedModule) ([]string, error) {
 		btf = v
 	}
 
+	api := g.opts.APILevel
+	if api <= 0 {
+		api = 34
+	}
 	// Canonical BPF cflags mirrored from build/soong/bpf/bpf.go
 	cflags := []string{
 		"-nostdlibinc",
 		"-no-canonical-prefixes",
 		"-O2", "-Wall", "-Wextra",
+		fmt.Sprintf("-D__ANDROID_API__=%d", api),
 		"-isystembionic/libc/include",
 		"-isystembionic/libc/kernel/uapi",
 		"-isystembionic/libc/kernel/uapi/asm-arm64",

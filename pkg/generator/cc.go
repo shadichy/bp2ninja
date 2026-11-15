@@ -1447,7 +1447,7 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 			if base == "libcxx" || base == "libcxxabi" {
 				continue
 			}
-			if g.opts.SysrootDir != "" && (base == "libc" || strings.Contains(dir, "bionic/libc")) {
+			if g.opts.SysrootDir != "" && (base == "libc" || strings.Contains(dir, "bionic") || strings.Contains(base, "bionic")) {
 				continue
 			}
 			for _, sub := range []string{"include", "header_only_include", "include_jni", "util/include"} {

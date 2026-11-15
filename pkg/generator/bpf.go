@@ -63,6 +63,18 @@ func (g *Generator) generateBpf(mod *eval.EvaluatedModule) ([]string, error) {
 		triple = "riscv64-linux-android"
 	}
 
+	bpfInc := "staticlibs/native/bpf_headers/include"
+	if fi, err := os.Stat(filepath.Join(g.opts.BpDir, bpfInc)); err == nil && fi.IsDir() {
+		cflags = append(cflags, "-I"+bpfInc, "-I"+filepath.Join(bpfInc, "bpf"))
+	} else if fi, err := os.Stat(bpfInc); err == nil && fi.IsDir() {
+		cflags = append(cflags, "-I"+bpfInc, "-I"+filepath.Join(bpfInc, "bpf"))
+	}
+	if fi, err := os.Stat(filepath.Join(g.opts.BpDir, "bpf_progs")); err == nil && fi.IsDir() {
+		cflags = append(cflags, "-Ibpf_progs")
+	} else if fi, err := os.Stat("bpf_progs"); err == nil && fi.IsDir() {
+		cflags = append(cflags, "-Ibpf_progs")
+	}
+
 	if g.opts.SysrootDir != "" {
 		cflags = append(cflags,
 			"-I"+filepath.Join(g.opts.SysrootDir, "include"),
@@ -78,12 +90,6 @@ func (g *Generator) generateBpf(mod *eval.EvaluatedModule) ([]string, error) {
 			"-I/apex/include",
 			"-I/apex/include/bpf",
 		)
-	}
-	if fi, err := os.Stat("staticlibs/native/bpf_headers/include"); err == nil && fi.IsDir() {
-		cflags = append(cflags, "-Istaticlibs/native/bpf_headers/include", "-Istaticlibs/native/bpf_headers/include/bpf")
-	}
-	if fi, err := os.Stat("bpf_progs"); err == nil && fi.IsDir() {
-		cflags = append(cflags, "-Ibpf_progs")
 	}
 	for _, dir := range mod.GetStringList("local_include_dirs") {
 		incPath := dir

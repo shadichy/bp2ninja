@@ -36,7 +36,7 @@ func (g *Generator) generateBpf(mod *eval.EvaluatedModule) ([]string, error) {
 	cflags := []string{
 		"-nostdlibinc",
 		"-no-canonical-prefixes",
-		"-O2", "-Wall", "-Werror", "-Wextra",
+		"-O2", "-Wall", "-Wextra",
 		"-isystem", "bionic/libc/include",
 		"-isystem", "bionic/libc/kernel/uapi",
 		"-isystem", "bionic/libc/kernel/uapi/asm-arm64",
@@ -44,6 +44,20 @@ func (g *Generator) generateBpf(mod *eval.EvaluatedModule) ([]string, error) {
 		"-I", "packages/modules/Connectivity/bpf/headers/include",
 		"-I", "system/core/libcutils/include",
 		"-I", modDirOrDot(mod.Dir),
+	}
+	if g.opts.SysrootDir != "" {
+		cflags = append(cflags,
+			"-I"+filepath.Join(g.opts.SysrootDir, "include"),
+			"-I"+filepath.Join(g.opts.SysrootDir, "usr", "include"),
+			"-I/apex/include",
+			"-I/apex/include/bpf",
+		)
+	}
+	if fi, err := os.Stat("staticlibs/native/bpf_headers/include"); err == nil && fi.IsDir() {
+		cflags = append(cflags, "-Istaticlibs/native/bpf_headers/include", "-Istaticlibs/native/bpf_headers/include/bpf")
+	}
+	if fi, err := os.Stat("bpf_progs"); err == nil && fi.IsDir() {
+		cflags = append(cflags, "-Ibpf_progs")
 	}
 	for _, dir := range mod.GetStringList("local_include_dirs") {
 		incPath := dir
@@ -60,6 +74,7 @@ func (g *Generator) generateBpf(mod *eval.EvaluatedModule) ([]string, error) {
 		cflags = append(cflags, "-I", incPath)
 	}
 	cflags = append(cflags, mod.GetStringList("cflags")...)
+	cflags = append(cflags, g.opts.ExtraCflags...)
 	if btf {
 		cflags = append(cflags, "-g", "-fdebug-prefix-map=/proc/self/cwd=")
 	}

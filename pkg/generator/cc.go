@@ -2062,12 +2062,31 @@ func (g *Generator) collectLinkImplicits(mod *eval.EvaluatedModule) []string {
 // staticArchiveFor decides whether a static_libs entry can be linked as an
 // explicit archive (-l:libfoo.a). Soong links static_libs as archives; plain
 // -lfoo lets the linker prefer a same-named shared library (possibly from the
+func sanitizeLibName(lib string) string {
+	clean := strings.TrimPrefix(lib, "lib")
+	if idx := strings.Index(clean, "#"); idx != -1 {
+		clean = clean[:idx]
+	}
+	if clean == "sqlite" {
+		clean = "sqlite3"
+	}
+	if clean == "crypto_static" {
+		clean = "crypto"
+	}
+	if clean == "protobuf-cpp-full" || clean == "protobuf-cpp-full-ndk" {
+		clean = "protobuf"
+	} else if clean == "protobuf-cpp-lite" || clean == "protobuf-cpp-lite-ndk" {
+		clean = "protobuf-lite"
+	}
+	return clean
+}
+
 // host system or another -L path) whose version script may hide the symbols
 // the consumer needs. The rewrite only happens when an archive is actually
 // resolvable (in-graph static variant or on a linker search path); otherwise
 // the historical -lfoo fallback is preserved.
 func (g *Generator) staticArchiveFor(lib string, mod *eval.EvaluatedModule) (string, bool) {
-	clean := strings.TrimPrefix(lib, "lib")
+	clean := sanitizeLibName(lib)
 	fileName := "lib" + clean + ".a"
 	candidates := []string{lib, "lib" + lib, clean, strings.TrimSuffix(fileName, ".a")}
 
@@ -2257,15 +2276,8 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 
 	// Shared library dependencies mapped directly without source verification
 	for _, lib := range mod.GetStringList("shared_libs") {
-		clean := strings.TrimPrefix(lib, "lib")
-		if clean == "sqlite" {
-			clean = "sqlite3"
-		}
-		if clean == "protobuf-cpp-full" || clean == "protobuf-cpp-full-ndk" {
-			clean = "protobuf"
-		} else if clean == "protobuf-cpp-lite" || clean == "protobuf-cpp-lite-ndk" {
-			clean = "protobuf-lite"
-		} else if clean == "c++fs" {
+		clean := sanitizeLibName(lib)
+		if clean == "c++fs" {
 			continue
 		}
 		libs = append(libs, "-l"+clean)
@@ -2273,15 +2285,8 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 
 	// Static library dependencies
 	for _, lib := range mod.GetStringList("static_libs") {
-		clean := strings.TrimPrefix(lib, "lib")
-		if clean == "sqlite" {
-			clean = "sqlite3"
-		}
-		if clean == "protobuf-cpp-full" || clean == "protobuf-cpp-full-ndk" {
-			clean = "protobuf"
-		} else if clean == "protobuf-cpp-lite" || clean == "protobuf-cpp-lite-ndk" {
-			clean = "protobuf-lite"
-		} else if clean == "c++fs" {
+		clean := sanitizeLibName(lib)
+		if clean == "c++fs" {
 			continue
 		}
 		if archive, ok := g.staticArchiveFor(lib, mod); ok {
@@ -2292,9 +2297,9 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 	}
 
 	for _, lib := range mod.GetStringList("whole_static_libs") {
-		clean := strings.TrimPrefix(lib, "lib")
-		if clean == "sqlite" {
-			clean = "sqlite3"
+		clean := sanitizeLibName(lib)
+		if clean == "c++fs" {
+			continue
 		}
 		libs = append(libs, "-Wl,--whole-archive", "-l"+clean, "-Wl,--no-whole-archive")
 	}

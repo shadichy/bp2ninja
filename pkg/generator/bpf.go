@@ -42,6 +42,7 @@ func (g *Generator) generateBpf(mod *eval.EvaluatedModule) ([]string, error) {
 		"-no-canonical-prefixes",
 		"-O2", "-Wall", "-Wextra",
 		fmt.Sprintf("-D__ANDROID_API__=%d", api),
+		fmt.Sprintf("-D__ANDROID_MIN_SDK_VERSION__=%d", api),
 		"-isystembionic/libc/include",
 		"-isystembionic/libc/kernel/uapi",
 		"-isystembionic/libc/kernel/uapi/asm-arm64",

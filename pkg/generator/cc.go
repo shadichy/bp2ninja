@@ -1242,7 +1242,7 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 	}
 
 	// Generated headers directories
-	genHeaders := append(mod.GetStringList("generated_headers"), mod.GetStringList("export_generated_headers")...)
+	genHeaders := append(append(mod.GetAllStringList("generated_headers"), mod.GetAllStringList("export_generated_headers")...), mod.GetAllStringList("generated_sources")...)
 	for _, gh := range genHeaders {
 		genBase := filepath.Join(g.opts.OutDir, "gen", gh)
 		if ghMod, ok := g.moduleMap[gh]; ok && ghMod.Type == "xsd_config" {

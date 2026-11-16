@@ -197,6 +197,7 @@ Usage: bp2ninja [options] [path/to/Android.bp | path/to/dir]
 | `-siso-remote` | bool | `false` | With `-siso`: additionally mark pure compile actions (`cc_compile`, `cxx_compile`, `as_compile`) `remote_enabled` for RBE offloading. |
 | `-api` | int | `34` | Target Android API level for NDK compilation. |
 | `-ndk` | string | `""` | Path to Android NDK, or `'auto'` for automatic discovery. |
+| `-enable-ndk` | bool | `false` | Trigger Android NDK auto-discovery (or via `$ENABLE_NDK`). |
 | `-ndk-version` | string | `""` | Preferred NDK version (e.g. `'latest'`, `'beta'`, `'r27'`, `'30'`). |
 | `-ndk-info` | bool | `false` | Query and list all discovered Android NDK installations and exit. |
 | `-sysroot` | string | `""` | Path to Android sysroot (auto-derived if `-ndk` is specified). |

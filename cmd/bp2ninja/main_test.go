@@ -70,6 +70,7 @@ func TestPrintUsageGNUFormat(t *testing.T) {
 		"-cppflags, -cxxflags FLAGS",
 		"-tests",
 		"-test-o FILE",
+		"-enable-ndk",
 		"-bootclasspath PATHS",
 		"-prebuilt-jars PATHS",
 		"-extra-jars PATHS",
@@ -212,5 +213,26 @@ func TestLookTool(t *testing.T) {
 	// Empty command should fail
 	if err := lookTool(""); err == nil {
 		t.Errorf("expected empty command to fail, got nil error")
+	}
+}
+
+func TestEnableNdkFlag(t *testing.T) {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	var enableNdk bool
+	var ndkPath string
+	fs.BoolVar(&enableNdk, "enable-ndk", false, "Trigger Android NDK auto-discovery")
+	fs.StringVar(&ndkPath, "ndk", "", "Path to Android NDK or 'auto' to auto-discover")
+
+	if err := fs.Parse([]string{"-enable-ndk"}); err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if !enableNdk {
+		t.Errorf("expected enableNdk to be true, got %v", enableNdk)
+	}
+	if ndkPath == "" && enableNdk {
+		ndkPath = "auto"
+	}
+	if ndkPath != "auto" {
+		t.Errorf("expected ndkPath to be auto when -enable-ndk is set, got %q", ndkPath)
 	}
 }

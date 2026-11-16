@@ -349,6 +349,7 @@ func printUsage(out io.Writer, argv0 string) {
 	fmt.Fprintf(out, "  -arch ARCH                 Target architecture: arm64 (default), arm, x86_64, x86, x32, riscv64\n")
 	fmt.Fprintf(out, "  -api LEVEL                 Target Android API level for NDK compilation (default: 34)\n")
 	fmt.Fprintf(out, "  -ndk PATH                  Path to Android NDK or 'auto' to auto-discover\n")
+	fmt.Fprintf(out, "  -enable-ndk                Trigger Android NDK auto-discovery (default: false)\n")
 	fmt.Fprintf(out, "  -ndk-version VER           Preferred Android NDK version (e.g. 'latest', 'beta', 'r29', '30')\n")
 	fmt.Fprintf(out, "  -ndk-info                  Display discovered Android NDK installations and exit\n")
 	fmt.Fprintf(out, "  -sysroot DIR               Path to target Android sysroot (auto-derived with -ndk)\n")
@@ -509,6 +510,7 @@ func main() {
 		arch                string
 		allowMissing        bool
 		ndkPath             string
+		enableNdk           bool
 		ndkVersion          string
 		apiLevel            int
 		ndkInfoFlag         bool
@@ -572,6 +574,7 @@ func main() {
 	flag.StringVar(&arch, "arch", "arm64", "Target architecture (arm64, arm, x86_64, x86, x32, riscv64)")
 	flag.IntVar(&apiLevel, "api", 34, "Android API level for NDK target compiler (defaults to 34)")
 	flag.StringVar(&ndkPath, "ndk", "", "Path to Android NDK or 'auto' to auto-discover")
+	flag.BoolVar(&enableNdk, "enable-ndk", false, "Trigger Android NDK auto-discovery")
 	flag.StringVar(&ndkVersion, "ndk-version", "", "Preferred Android NDK version (e.g. 'latest', 'beta', 'r29', '30')")
 	flag.BoolVar(&ndkInfoFlag, "ndk-info", false, "Display discovered Android NDK installations and exit")
 	flag.StringVar(&sysrootDir, "sysroot", "", "Path to target Android sysroot (auto-derived with -ndk)")
@@ -705,10 +708,21 @@ func main() {
 			ldPassed = true
 		case "ndk":
 			ndkPassed = true
+		case "enable-ndk":
+			if enableNdk {
+				ndkPassed = true
+			}
 		case "arch":
 			archPassed = true
 		}
 	})
+
+	if !ndkPassed {
+		if envEnableNdk := os.Getenv("ENABLE_NDK"); envEnableNdk == "1" || strings.ToLower(envEnableNdk) == "true" {
+			enableNdk = true
+			ndkPassed = true
+		}
+	}
 
 	if len(positional) > 0 {
 		bpFile = positional[0]
@@ -1178,15 +1192,20 @@ func main() {
 		os.Exit(1)
 	}
 
-	// 3.5. Resolve Android NDK only if -ndk flag is provided (target only)
+	// 3.5. Resolve Android NDK only if -ndk flag is provided or -enable-ndk is set (target only)
 	var activeNDK *ndk.NDKInfo
-	if !isHost && ndkPassed && ndkPath != "" {
-		resolved, err := ndk.ResolveNDK(ndkPath, ndkVersion)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error resolving Android NDK: %v\n", err)
-			os.Exit(1)
+	if !isHost && ndkPassed {
+		if ndkPath == "" && enableNdk {
+			ndkPath = "auto"
 		}
-		activeNDK = resolved
+		if ndkPath != "" {
+			resolved, err := ndk.ResolveNDK(ndkPath, ndkVersion)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error resolving Android NDK: %v\n", err)
+				os.Exit(1)
+			}
+			activeNDK = resolved
+		}
 	}
 
 	if !ccPassed {
@@ -1491,6 +1510,7 @@ func main() {
 	opts.ExtraAsflags = append(append([]string{}, cliAsflags...), envAsflagsList...)
 
 	opts.EnableTests = enableTests
+	opts.EnableNDK = enableNdk
 	if enableTests {
 		if testOutFile == "" {
 			testOutFile = filepath.Join(filepath.Dir(outFile), "test.ninja")

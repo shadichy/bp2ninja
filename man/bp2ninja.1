@@ -91,6 +91,9 @@ Target Android API level for NDK cross-compilation. Defaults to \fB34\fR (Androi
 .BI \-ndk " PATH"
 Path to the Android NDK root directory, or \fBauto\fR to automatically search common discovery paths (Google Android Studio SDK directories, distribution packages such as \fI/opt/android-ndk\fR, and \fB$ANDROID_NDK\fR).
 .TP
+.B \-enable\-ndk
+Trigger Android NDK auto-discovery (equivalent to \fB\-ndk auto\fR). Can also be enabled via environment variable \fBENABLE_NDK=1\fR.
+.TP
 .BI \-ndk\-version " VERSION"
 Preferred Android NDK version string or tag when multiple NDKs are discovered (e.g. \fBlatest\fR, \fBbeta\fR, \fBr27\fR, \fB30\fR).
 .TP

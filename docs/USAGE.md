@@ -86,6 +86,8 @@ If no path is specified, `bp2ninja` defaults to looking for an `Android.bp` file
   Android API level for Bionic C library linking and platform SDK jar resolution (e.g. `30`, `32`, `34`).
 - **`-ndk <path>`**:
   Path to an Android NDK installation, or the keyword `auto` to trigger automatic NDK discovery across standard paths.
+- **`-enable-ndk`**:
+  Trigger Android NDK auto-discovery (equivalent to `-ndk auto`). Can also be enabled via `$ENABLE_NDK=1`.
 - **`-ndk-version <version>`**:
   Filters auto-discovered NDKs by version tag (e.g. `latest`, `beta`, `r27`, `30`).
 - **`-sysroot <dir>`**:

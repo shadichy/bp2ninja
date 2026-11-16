@@ -41,6 +41,7 @@ type Options struct {
 	TargetTriple        string
 	APILevel            int
 	NDKDir              string
+	EnableNDK           bool
 	AllowMissingDeps    bool
 	BpDir               string
 	ExtraCflags         []string

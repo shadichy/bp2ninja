@@ -486,6 +486,17 @@ func (g *Generator) generateAidlInterface(mod *eval.EvaluatedModule) ([]string, 
 				javaDepTargets = append(javaDepTargets, modLibJar)
 			}
 		}
+		for _, frameworkCandidate := range []string{
+			"/apex/share/framework/framework.jar",
+			"/apex/com.android.ext.framework.jar/javalib/framework.jar",
+			"/apex/com.android.ext.framework.base/share/framework/framework.jar",
+		} {
+			if fi, err := os.Stat(frameworkCandidate); err == nil && !fi.IsDir() {
+				aidlCp = append(aidlCp, frameworkCandidate)
+				javaDepTargets = append(javaDepTargets, frameworkCandidate)
+				break
+			}
+		}
 		if len(aidlCp) == 0 {
 			if cj := g.resolveCurrentAndroidJar(); cj != "" {
 				aidlCp = append(aidlCp, cj)

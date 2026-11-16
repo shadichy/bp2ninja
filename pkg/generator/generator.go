@@ -84,6 +84,7 @@ type Options struct {
 	SkipAbiLevel    int      // Skip base ABI libraries at or below this level
 	DisableSkipAbis bool     // Disable skipping base ABI libraries (force APEX resolution)
 	JavaEncoding    string   // Default Java source encoding (default: UTF-8)
+	JavaVersion     string   // Target Java language/bytecode version (e.g. "8", "11", "17")
 	ExtraJavacflags []string // Extra flags passed to javac compilation (or via $JAVACFLAGS)
 
 	// VNDK options

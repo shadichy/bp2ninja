@@ -85,6 +85,7 @@ var valueFlags = map[string]bool{
 	"asflags":                  true,
 	"javacflags":               true,
 	"java-encoding":            true,
+	"java-version":             true,
 	"art-target-codegen-archs": true,
 	"art-host-codegen-archs":   true,
 	"config":                   true,
@@ -377,7 +378,8 @@ func printUsage(out io.Writer, argv0 string) {
 	fmt.Fprintf(out, "  -extra-jars PATHS          Colon-delimited extra JAR files or directories to inject\n")
 	fmt.Fprintf(out, "  -android-jar PATH          Explicit path to SDK android.jar (or via $ANDROID_JAR)\n")
 	fmt.Fprintf(out, "  -javacflags FLAGS          Extra flags passed to javac compilation (or via $JAVACFLAGS)\n")
-	fmt.Fprintf(out, "  -java-encoding ENC         Character encoding for Java compilation (default: \"UTF-8\", or via $JAVA_ENCODING)\n\n")
+	fmt.Fprintf(out, "  -java-encoding ENC         Character encoding for Java compilation (default: \"UTF-8\", or via $JAVA_ENCODING)\n")
+	fmt.Fprintf(out, "  -java-version VER          Target Java language/bytecode version (default: \"17\", or via $JAVA_VERSION)\n\n")
 
 	fmt.Fprintf(out, "Rust and Cargo options (bp2cargo):\n")
 	fmt.Fprintf(out, "  -cargo                     Enable Cargo hybrid engine: synthesize Cargo.toml and compile via cargo\n")
@@ -447,6 +449,7 @@ func printUsage(out io.Writer, argv0 string) {
 	fmt.Fprintf(out, "  EXTRA_JARS                 Default extra JARs to inject (overridden by -extra-jars)\n")
 	fmt.Fprintf(out, "  ANDROID_JAR                Explicit path to SDK android.jar (overridden by -android-jar)\n")
 	fmt.Fprintf(out, "  JAVA_ENCODING              Character encoding for Java compilation (overridden by -java-encoding)\n")
+	fmt.Fprintf(out, "  JAVA_VERSION               Target Java version (overridden by -java-version)\n")
 	fmt.Fprintf(out, "  BP2NINJA_PLUGINS_DIR       Directory containing dynamic .so plugins for auto-loading\n")
 	fmt.Fprintf(out, "  HIDL_GEN, XSDC, CONV_LINKER_CONFIG, XMLLINT, MKBOOTIMG, AVBTOOL, LPMAKE, PROCESS_COMPAT_CONFIG\n")
 	fmt.Fprintf(out, "                             Custom tool binary paths\n\n")
@@ -592,6 +595,8 @@ func main() {
 	flag.StringVar(&extraAsflags, "asflags", "", "Extra assembler flags (or via $ASFLAGS)")
 	var javaEncoding string
 	flag.StringVar(&javaEncoding, "java-encoding", "UTF-8", "Character encoding for Java compilation (or via $JAVA_ENCODING)")
+	var javaVersion string
+	flag.StringVar(&javaVersion, "java-version", "", "Target Java language/bytecode version (e.g. '8', '11', '17', or via $JAVA_VERSION)")
 	var artTargetCodegen string
 	var artHostCodegen string
 	flag.StringVar(&artTargetCodegen, "art-target-codegen-archs", "", "Space-delimited target codegen architectures for ART/VIXL")
@@ -1318,6 +1323,11 @@ func main() {
 		javaEncoding = envEnc
 	}
 	opts.JavaEncoding = javaEncoding
+
+	if envJV := os.Getenv("JAVA_VERSION"); envJV != "" && javaVersion == "" {
+		javaVersion = envJV
+	}
+	opts.JavaVersion = javaVersion
 
 	// Merge Java/Kotlin environment variables if flags were not explicitly provided
 	if len(bootclasspathFlags) == 0 {

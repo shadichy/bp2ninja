@@ -108,10 +108,15 @@ func (g *Generator) emitSyspropJavaBuildEdge(mod *eval.EvaluatedModule, propFile
 		scope = "public"
 	}
 
+	javaVer := "17"
+	if g.opts.JavaVersion != "" {
+		javaVer = normalizeJavaVersion(g.opts.JavaVersion)
+	}
+
 	stubCompileCmd := ""
 	cpArg := ""
 	if len(stubSources) > 0 {
-		stubCompileCmd = "javac -source 17 -target 17 -Xlint:-options -d $$tmpdir/stub " + strings.Join(stubSources, " ") + " && "
+		stubCompileCmd = "javac -source " + javaVer + " -target " + javaVer + " -Xlint:-options -d $$tmpdir/stub " + strings.Join(stubSources, " ") + " && "
 		cpArg = "-cp $$tmpdir/stub "
 	}
 
@@ -121,7 +126,7 @@ func (g *Generator) emitSyspropJavaBuildEdge(mod *eval.EvaluatedModule, propFile
 		"for f in " + strings.Join(propFiles, " ") + "; do " + syspropJava + " --scope " + scope + " --java-output-dir $$tmpdir/src $$f; done && " +
 		"find $$tmpdir/src -name '*.java' > $$tmpdir/sources.txt && " +
 		"if [ -s $$tmpdir/sources.txt ]; then " +
-		"javac -source 17 -target 17 -Xlint:-options -encoding UTF-8 " + cpArg + "-d $$tmpdir/classes @$$tmpdir/sources.txt && " +
+		"javac -source " + javaVer + " -target " + javaVer + " -Xlint:-options -encoding UTF-8 " + cpArg + "-d $$tmpdir/classes @$$tmpdir/sources.txt && " +
 		"jar cf " + jarTarget + " -C $$tmpdir/classes .; " +
 		"else " +
 		"jar cf " + jarTarget + " -C $$tmpdir/classes .; " +

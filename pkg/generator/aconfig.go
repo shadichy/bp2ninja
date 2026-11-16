@@ -332,11 +332,16 @@ func (g *Generator) generateJavaAconfigLibrary(mod *eval.EvaluatedModule) ([]str
 		cpDeps = append(cpDeps, jar)
 	}
 
+	javaVer := "17"
+	if g.opts.JavaVersion != "" {
+		javaVer = normalizeJavaVersion(g.opts.JavaVersion)
+	}
+
 	compileCmd := fmt.Sprintf(
 		"export LC_ALL=C.UTF-8 LANG=C.UTF-8 JAVA_TOOL_OPTIONS=\"-Dfile.encoding=UTF-8\" && "+
 			"rm -rf %s && mkdir -p %s && "+
 			"find %s -name '*.java' > %s/sources.txt && "+
-			"$javac -encoding UTF-8 -source 17 -target 17 -Xlint:-options -d %s -cp %s @%s/sources.txt && "+
+			"$javac -encoding UTF-8 -source "+javaVer+" -target "+javaVer+" -Xlint:-options -d %s -cp %s @%s/sources.txt && "+
 			"$jar cf %s -C %s .",
 		classesDir, classesDir,
 		srcGenDir, classesDir,

@@ -1113,6 +1113,32 @@ func TestJavaPureCompilationWithClasspath(t *testing.T) {
 	}
 }
 
+func TestJavaVersionOverride(t *testing.T) {
+	var buf bytes.Buffer
+	nw := ninja.NewWriter(&buf)
+	opts := DefaultOptions(".", "out")
+	opts.JavaVersion = "8"
+	gen := New(opts, nw, nil)
+
+	mod := &eval.EvaluatedModule{
+		Type: "java_library",
+		Name: "java8_lib",
+		Properties: map[string]interface{}{
+			"name": "java8_lib",
+			"srcs": []interface{}{"src/Foo.java"},
+		},
+	}
+
+	if err := gen.Generate([]*eval.EvaluatedModule{mod}); err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+
+	content := buf.String()
+	if !strings.Contains(content, "-source 8 -target 8") {
+		t.Errorf("Expected -source 8 -target 8 with opts.JavaVersion = 8, got:\n%s", content)
+	}
+}
+
 func TestJavaImport(t *testing.T) {
 	var buf bytes.Buffer
 	nw := ninja.NewWriter(&buf)

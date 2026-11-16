@@ -16,6 +16,25 @@ import (
 
 var patchJarExportsCache = make(map[string][]string)
 
+func normalizeJavaVersion(v string) string {
+	switch v {
+	case "1.8", "8":
+		return "8"
+	case "1.7", "7":
+		return "7"
+	case "1.6", "6":
+		return "6"
+	case "11":
+		return "11"
+	case "17":
+		return "17"
+	case "21":
+		return "21"
+	default:
+		return v
+	}
+}
+
 func collectPatchJarPackages(jarPath string) []string {
 	if pkgs, ok := patchJarExportsCache[jarPath]; ok {
 		return pkgs
@@ -789,21 +808,12 @@ func (g *Generator) compileJavaKotlin(mod *eval.EvaluatedModule, jarTarget strin
 	// Java version support (-source / -target)
 	sourceVer := "17"
 	targetVer := "17"
-	if jv := mod.GetString("java_version"); jv != "" {
-		switch jv {
-		case "1.8", "8":
-			sourceVer = "8"
-			targetVer = "8"
-		case "1.7", "7":
-			sourceVer = "7"
-			targetVer = "7"
-		case "11":
-			sourceVer = "11"
-			targetVer = "11"
-		default:
-			sourceVer = jv
-			targetVer = jv
-		}
+	if g.opts.JavaVersion != "" {
+		sourceVer = normalizeJavaVersion(g.opts.JavaVersion)
+		targetVer = sourceVer
+	} else if jv := mod.GetString("java_version"); jv != "" {
+		sourceVer = normalizeJavaVersion(jv)
+		targetVer = sourceVer
 	}
 	javaVerArg := "-source " + sourceVer + " -target " + targetVer + " "
 

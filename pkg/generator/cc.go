@@ -28,7 +28,8 @@ func shellJoin(args []string) string {
 		case "-I", "-isystem", "-idirafter", "-iquote", "-include", "-include-pch",
 			"-imacros", "-iprefix", "-iwithprefix", "-iwithprefixbefore",
 			"-isysroot", "--sysroot", "-sysroot", "-target", "--target",
-			"-MF", "-MQ", "-MT", "-Xclang", "-Xlinker", "-install_name":
+			"-MF", "-MQ", "-MT", "-Xclang", "-Xlinker", "-install_name",
+			"-z":
 			if i+1 >= len(args) || args[i+1] == "" {
 				continue // dangling: nothing to attach
 			}
@@ -43,7 +44,7 @@ func shellJoin(args []string) string {
 			continue
 		}
 		handled := false
-		for _, pfx := range []string{"-include ", "-isystem ", "-idirafter ", "-I ", "-imacros "} {
+		for _, pfx := range []string{"-include ", "-isystem ", "-idirafter ", "-I ", "-imacros ", "-z "} {
 			if strings.HasPrefix(a, pfx) {
 				flag := strings.TrimSpace(pfx)
 				target := strings.TrimSpace(strings.TrimPrefix(a, pfx))
@@ -1747,6 +1748,7 @@ var compoundFlags = map[string]bool{
 	"-Xlinker":           true,
 	"-Wl,-rpath":         true,
 	"-install_name":      true,
+	"-z":                 true,
 }
 
 func parseTargetFlag(items []string, i int) (val string, consumed int, ok bool) {

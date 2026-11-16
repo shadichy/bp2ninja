@@ -1216,25 +1216,6 @@ func main() {
 		targetTriple = tc.TargetTriple
 		fmt.Printf("[bp2ninja] Using Android NDK %s (%s, API %d) -> %s\n",
 			activeNDK.Version, arch, apiLevel, clangPath)
-	} else if !isHost {
-		if clangPath == "clang" {
-			for _, base := range []string{filepath.Join(topDir, "prebuilts/clang/host/linux-x86"), "/los-21/prebuilts/clang/host/linux-x86"} {
-				if matches, err := filepath.Glob(filepath.Join(base, "clang-r*/bin/clang")); err == nil && len(matches) > 0 {
-					sort.Strings(matches)
-					clangPath = matches[len(matches)-1]
-					break
-				}
-			}
-		}
-		if clangCxxPath == "clang++" {
-			for _, base := range []string{filepath.Join(topDir, "prebuilts/clang/host/linux-x86"), "/los-21/prebuilts/clang/host/linux-x86"} {
-				if matches, err := filepath.Glob(filepath.Join(base, "clang-r*/bin/clang++")); err == nil && len(matches) > 0 {
-					sort.Strings(matches)
-					clangCxxPath = matches[len(matches)-1]
-					break
-				}
-			}
-		}
 	}
 
 	// 4. Set up Generator options
@@ -1252,7 +1233,6 @@ func main() {
 	} else if hidlGenPath == "hidl-gen" {
 		for _, cand := range []string{
 			filepath.Join(topDir, "prebuilts/build-tools/linux-x86/bin/hidl-gen"),
-			"/los-21/prebuilts/build-tools/linux-x86/bin/hidl-gen",
 			"/opt/android/system/tools/hidl/bin/hidl-gen",
 		} {
 			if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
@@ -1268,7 +1248,6 @@ func main() {
 	} else if xsdcPath == "xsdc" {
 		for _, cand := range []string{
 			filepath.Join(topDir, "prebuilts/host/xsdc/bin/xsdc"),
-			"/los-21/prebuilts/host/xsdc/bin/xsdc",
 			"/opt/xsdc/bin/xsdc",
 		} {
 			if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
@@ -1282,14 +1261,9 @@ func main() {
 	if envConv := os.Getenv("CONV_LINKER_CONFIG"); envConv != "" && convLinkerConfigPath == "conv_linker_config" {
 		convLinkerConfigPath = envConv
 	} else if convLinkerConfigPath == "conv_linker_config" {
-		for _, cand := range []string{
-			filepath.Join(topDir, "out/host/linux-x86/bin/conv_linker_config"),
-			"/los-21/out/host/linux-x86/bin/conv_linker_config",
-		} {
-			if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
-				convLinkerConfigPath = cand
-				break
-			}
+		cand := filepath.Join(topDir, "out/host/linux-x86/bin/conv_linker_config")
+		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+			convLinkerConfigPath = cand
 		}
 	}
 	opts.ConvLinkerConfigPath = convLinkerConfigPath

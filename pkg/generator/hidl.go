@@ -411,8 +411,6 @@ func (g *Generator) resolveSystemAndroidJar() string {
 		}
 	}
 	candidates = append(candidates,
-		fmt.Sprintf("/los-21/prebuilts/sdk/%d/system/android.jar", targetApi),
-		"/los-21/prebuilts/sdk/34/system/android.jar",
 		filepath.Join("/opt/android-sdk/platforms", fmt.Sprintf("android-%d", targetApi), "system/android.jar"),
 		filepath.Join("/opt/android-sdk/platforms/android-34/system/android.jar"),
 	)

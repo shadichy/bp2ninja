@@ -162,7 +162,7 @@ If no path is specified, `bp2ninja` defaults to looking for an `Android.bp` file
 - **`-ld <path>`** *(default: `ld.lld`)*:
   Linker executable path used for partial linking (`ld.lld -r` via `partial_link` rule).
 - **`-hidl-gen <path>`** *(default: `hidl-gen`)*:
-  Path to `hidl-gen` executable. If omitted, `bp2ninja` checks `$HIDL_GEN`, then searches prebuilts directories (e.g. `$top/prebuilts/build-tools/linux-x86/bin/hidl-gen` or `/los-21/...`). Used for code generation on `hidl_interface` modules.
+  Path to `hidl-gen` executable. If omitted, `bp2ninja` checks `$HIDL_GEN`, then searches prebuilts directories (e.g. `$top/prebuilts/build-tools/linux-x86/bin/hidl-gen` or `/opt/android/system/tools/hidl/bin/hidl-gen`). Used for code generation on `hidl_interface` modules.
 - **`-xsdc <path>`** *(default: `xsdc`)*:
   Path to `xsdc` XML schema compiler executable. Can also be supplied via `$XSDC`.
 - **`-conv-linker-config <path>`** *(default: `conv_linker_config`)*:
@@ -502,7 +502,7 @@ Prepares an isolated `go.work` environment:
 
 ```bash
 # Generate workspace
-bp2ninja gowork -tree /path/to/los-21
+bp2ninja gowork -tree /path/to/android-tree
 
 # Remove workspace
 bp2ninja clean-gowork

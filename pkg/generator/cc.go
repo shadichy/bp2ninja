@@ -1275,6 +1275,7 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 	var tier2 []string
 	var tier3 []string
 	var tier4 []string
+	var idirafterIncs []string
 
 	if !g.isHostModule(mod) {
 		for _, apexInc := range []string{
@@ -1282,7 +1283,11 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 			"/apex/include",
 		} {
 			if fi, err := os.Stat(apexInc); err == nil && fi.IsDir() {
-				tier1 = append(tier1, "-I"+apexInc)
+				if cxxMode {
+					idirafterIncs = append(idirafterIncs, "-idirafter "+apexInc)
+				} else {
+					tier1 = append(tier1, "-I"+apexInc)
+				}
 			}
 		}
 		if g.opts.SysrootDir != "" {
@@ -1316,7 +1321,6 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 		}
 	}
 
-	var idirafterIncs []string
 	parseIdirafter := func(flags []string) {
 		for i := 0; i < len(flags); i++ {
 			f := flags[i]

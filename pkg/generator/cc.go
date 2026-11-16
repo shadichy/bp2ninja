@@ -43,7 +43,7 @@ func shellJoin(args []string) string {
 			continue
 		}
 		handled := false
-		for _, pfx := range []string{"-include ", "-isystem ", "-I ", "-imacros "} {
+		for _, pfx := range []string{"-include ", "-isystem ", "-idirafter ", "-I ", "-imacros "} {
 			if strings.HasPrefix(a, pfx) {
 				flag := strings.TrimSpace(pfx)
 				target := strings.TrimSpace(strings.TrimPrefix(a, pfx))
@@ -1284,7 +1284,7 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 		} {
 			if fi, err := os.Stat(apexInc); err == nil && fi.IsDir() {
 				if cxxMode {
-					idirafterIncs = append(idirafterIncs, "-idirafter "+apexInc)
+					idirafterIncs = append(idirafterIncs, "-idirafter", apexInc)
 				} else {
 					tier1 = append(tier1, "-I"+apexInc)
 				}
@@ -1325,12 +1325,12 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 		for i := 0; i < len(flags); i++ {
 			f := flags[i]
 			if f == "-idirafter" && i+1 < len(flags) && flags[i+1] != "" {
-				idirafterIncs = append(idirafterIncs, "-idirafter "+flags[i+1])
+				idirafterIncs = append(idirafterIncs, "-idirafter", flags[i+1])
 				i++
 			} else if strings.HasPrefix(f, "-idirafter=") {
-				idirafterIncs = append(idirafterIncs, "-idirafter "+strings.TrimPrefix(f, "-idirafter="))
+				idirafterIncs = append(idirafterIncs, "-idirafter", strings.TrimPrefix(f, "-idirafter="))
 			} else if strings.HasPrefix(f, "-idirafter") && len(f) > len("-idirafter") {
-				idirafterIncs = append(idirafterIncs, "-idirafter "+strings.TrimPrefix(f, "-idirafter"))
+				idirafterIncs = append(idirafterIncs, "-idirafter", strings.TrimPrefix(f, "-idirafter"))
 			}
 		}
 	}
@@ -1504,8 +1504,16 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 	combined := append(append(append(append(tier0, tier2...), tier3...), filteredTier4...), tier1...)
 	combined = append(combined, idirafterIncs...)
 
-	filtered := combined[:0]
-	for _, e := range combined {
+	var filtered []string
+	for i := 0; i < len(combined); i++ {
+		e := combined[i]
+		if compoundFlags[e] {
+			if i+1 < len(combined) && combined[i+1] != "" && !strings.HasPrefix(combined[i+1], "-") {
+				filtered = append(filtered, e, combined[i+1])
+				i++
+			}
+			continue
+		}
 		if e == "-I" || e == "-isystem" || e == "-idirafter" || e == "-iquote" {
 			continue
 		}
@@ -1699,8 +1707,15 @@ func (g *Generator) fixupIncludePaths(flags []string) []string {
 
 func stripIncludeFlags(flags []string) []string {
 	var clean []string
-	for _, f := range flags {
-		if !strings.HasPrefix(f, "-I") && !strings.HasPrefix(f, "-isystem") {
+	for i := 0; i < len(flags); i++ {
+		f := flags[i]
+		if f == "-idirafter" {
+			if i+1 < len(flags) && !strings.HasPrefix(flags[i+1], "-") {
+				i++
+			}
+			continue
+		}
+		if !strings.HasPrefix(f, "-I") && !strings.HasPrefix(f, "-isystem") && !strings.HasPrefix(f, "-idirafter") {
 			clean = append(clean, f)
 		}
 	}

@@ -713,6 +713,7 @@ func (g *Generator) Generate(modules []*eval.EvaluatedModule) error {
 	var rootTargets []string
 	var anyRootTargets []string
 	var allTestTargets []string
+	var explicitTargets []string
 
 	for _, mod := range modules {
 		if mod.Name == "" || !mod.IsEnabled() {
@@ -913,6 +914,9 @@ func (g *Generator) Generate(modules []*eval.EvaluatedModule) error {
 			return fmt.Errorf("failed generating module %s: %w", mod.Name, err)
 		}
 		g.moduleOutputs[mod.Name] = targets
+		if targetSet[mod.Name] {
+			explicitTargets = append(explicitTargets, targets...)
+		}
 		if len(targets) > 0 {
 			g.nw.Comment(fmt.Sprintf("bp2ninja_module: %s %s %s", mod.Name, mod.Type, strings.Join(targets, " ")))
 		}
@@ -988,7 +992,9 @@ func (g *Generator) Generate(modules []*eval.EvaluatedModule) error {
 	}
 
 	defaultTargets := rootTargets
-	if len(defaultTargets) == 0 && len(anyRootTargets) > 0 {
+	if len(explicitTargets) > 0 {
+		defaultTargets = explicitTargets
+	} else if len(defaultTargets) == 0 && len(anyRootTargets) > 0 {
 		defaultTargets = anyRootTargets
 	}
 	if len(defaultTargets) == 0 && len(allTargets) <= 50 {

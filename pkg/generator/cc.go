@@ -364,19 +364,7 @@ func (g *Generator) generateCcLibrary(mod *eval.EvaluatedModule) ([]string, erro
 
 			implicits := g.collectLinkImplicits(sharedMod)
 
-			var inputs []string
-			if len(sharedObjs) > 0 {
-				inputs = sharedObjs
-			} else {
-				for _, wl := range wholeLibs {
-					archivePath := g.resolveStaticLibPath(wl)
-					inputs = append(inputs, archivePath)
-				}
-				for _, sl := range staticLibs {
-					archivePath := g.resolveStaticLibPath(sl)
-					inputs = append(inputs, archivePath)
-				}
-			}
+			inputs := sharedObjs
 
 			if err := g.nw.Build(ninja.BuildEdge{
 				Outputs:   []string{sharedTarget},

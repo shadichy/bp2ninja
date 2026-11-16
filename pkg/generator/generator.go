@@ -2002,7 +2002,7 @@ func (g *Generator) crossTargetFlags() []string {
 	if g.opts.SysrootDir != "" {
 		flags = append(flags, "--sysroot="+g.opts.SysrootDir)
 	}
-	flags = append(flags, "-Wno-unknown-warning-option")
+	flags = append(flags, "-Wno-unknown-warning-option", "-Wno-vla-cxx-extension", "-Wno-vla")
 	return flags
 }
 

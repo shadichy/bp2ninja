@@ -1211,6 +1211,25 @@ func main() {
 		targetTriple = tc.TargetTriple
 		fmt.Printf("[bp2ninja] Using Android NDK %s (%s, API %d) -> %s\n",
 			activeNDK.Version, arch, apiLevel, clangPath)
+	} else if !isHost {
+		if clangPath == "clang" {
+			for _, base := range []string{filepath.Join(topDir, "prebuilts/clang/host/linux-x86"), "/los-21/prebuilts/clang/host/linux-x86"} {
+				if matches, err := filepath.Glob(filepath.Join(base, "clang-r*/bin/clang")); err == nil && len(matches) > 0 {
+					sort.Strings(matches)
+					clangPath = matches[len(matches)-1]
+					break
+				}
+			}
+		}
+		if clangCxxPath == "clang++" {
+			for _, base := range []string{filepath.Join(topDir, "prebuilts/clang/host/linux-x86"), "/los-21/prebuilts/clang/host/linux-x86"} {
+				if matches, err := filepath.Glob(filepath.Join(base, "clang-r*/bin/clang++")); err == nil && len(matches) > 0 {
+					sort.Strings(matches)
+					clangCxxPath = matches[len(matches)-1]
+					break
+				}
+			}
+		}
 	}
 
 	// 4. Set up Generator options

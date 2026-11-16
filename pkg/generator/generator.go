@@ -1299,7 +1299,7 @@ func (g *Generator) emitStandardRules() error {
 	// Partial Link (Combine object files using ld.lld -r)
 	if err := g.nw.Rule(ninja.Rule{
 		Name:        "partial_link",
-		Command:     "$ld -r -o $out $in $ldflags $${LDFLAGS}",
+		Command:     "$ld -r -o $out $in $ldflags",
 		Description: "PARTIAL_LINK $out",
 	}); err != nil {
 		return err
@@ -1354,7 +1354,7 @@ func (g *Generator) emitStandardRules() error {
 	// Link Shared Library
 	if err := g.nw.Rule(ninja.Rule{
 		Name:        "link_shared",
-		Command:     "$cxx -shared -Wl,-soname,$soname -o $out $in $ldflags $${LDFLAGS} $libs",
+		Command:     "$cxx -shared -Wl,-soname,$soname -o $out $in $ldflags $libs",
 		Description: "LINK_SHARED $out",
 	}); err != nil {
 		return err
@@ -1372,7 +1372,7 @@ func (g *Generator) emitStandardRules() error {
 	// Link Executable Binary
 	if err := g.nw.Rule(ninja.Rule{
 		Name:        "link_binary",
-		Command:     "$cxx -o $out $in $ldflags $${LDFLAGS} $libs",
+		Command:     "$cxx -o $out $in $ldflags $libs",
 		Description: "LINK_BINARY $out",
 	}); err != nil {
 		return err

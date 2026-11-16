@@ -535,18 +535,17 @@ func (g *Generator) compileCcSourcesWithSuffix(mod *eval.EvaluatedModule, suffix
 	if !g.isHostModule(mod) {
 		archFlags = append(archFlags, g.crossTargetFlags()...)
 	}
-	cflags := stripIncludeFlags(mod.GetStringList("cflags"))
-	cppflags := stripIncludeFlags(mod.GetStringList("cppflags"))
+	bpCflags := stripIncludeFlags(mod.GetStringList("cflags"))
+	bpCppflags := stripIncludeFlags(mod.GetStringList("cppflags"))
+	conlyflags := dedup(mod.GetStringList("conlyflags"))
+
+	var stdCppflags []string
 	if g.isHostModule(mod) && g.opts.ClangCxxPath != "" {
 		clangHostLib := filepath.Join(filepath.Dir(filepath.Dir(g.opts.ClangCxxPath)), "lib", "x86_64-unknown-linux-gnu")
 		if fi, err := os.Stat(clangHostLib); err == nil && fi.IsDir() {
-			cppflags = append(cppflags, "-stdlib=libc++")
+			stdCppflags = append(stdCppflags, "-stdlib=libc++")
 		}
 	}
-	conlyflags := dedup(mod.GetStringList("conlyflags"))
-	cflags = append(cflags, archFlags...)
-	cppflags = append(cppflags, archFlags...)
-	cflags = append(cflags, "-fPIC")
 
 	// Apply C / C++ standard properties (c_std, cpp_std)
 	if cStd := mod.GetString("c_std"); cStd != "" {
@@ -554,15 +553,35 @@ func (g *Generator) compileCcSourcesWithSuffix(mod *eval.EvaluatedModule, suffix
 	}
 	if cppStd := mod.GetString("cpp_std"); cppStd != "" {
 		if cppStd == "experimental" {
-			cppflags = append(cppflags, "-std=gnu++20")
+			stdCppflags = append(stdCppflags, "-std=gnu++20")
 		} else {
-			cppflags = append(cppflags, "-std="+cppStd)
+			stdCppflags = append(stdCppflags, "-std="+cppStd)
 		}
 	}
 
-	// Prioritize user extra cflags / cppflags: append after Android.bp and auto-generated flags
-	cflags = append(cflags, stripIncludeFlags(g.opts.ExtraCflags)...)
-	cppflags = append(cppflags, stripIncludeFlags(g.opts.ExtraCppflags)...)
+	// User explicit flags (prioritized over generated flags)
+	userCflags := stripIncludeFlags(g.opts.CliCflags)
+	userCppflags := stripIncludeFlags(g.opts.CliCppflags)
+	userAsflags := g.opts.CliAsflags
+	if len(userCflags) == 0 && len(userCppflags) == 0 && len(g.opts.EnvCflags) == 0 && len(g.opts.EnvCppflags) == 0 {
+		userCflags = stripIncludeFlags(g.opts.ExtraCflags)
+		userCppflags = stripIncludeFlags(g.opts.ExtraCppflags)
+		userAsflags = g.opts.ExtraAsflags
+	}
+	envCflags := stripIncludeFlags(g.opts.EnvCflags)
+	envCppflags := stripIncludeFlags(g.opts.EnvCppflags)
+	envAsflags := g.opts.EnvAsflags
+
+	// Base flags: blueprint flags + archFlags + standard flags + ambient env flags
+	baseCflags := append([]string{}, bpCflags...)
+	baseCflags = append(baseCflags, archFlags...)
+	baseCflags = append(baseCflags, "-fPIC")
+	baseCflags = append(baseCflags, envCflags...)
+
+	baseCppflags := append([]string{}, bpCppflags...)
+	baseCppflags = append(baseCppflags, archFlags...)
+	baseCppflags = append(baseCppflags, stdCppflags...)
+	baseCppflags = append(baseCppflags, envCppflags...)
 
 	asflags := mod.GetStringList("asflags")
 	hasAssemblyDef := false
@@ -572,7 +591,7 @@ func (g *Generator) compileCcSourcesWithSuffix(mod *eval.EvaluatedModule, suffix
 			break
 		}
 	}
-	for _, f := range g.opts.ExtraAsflags {
+	for _, f := range append(userAsflags, envAsflags...) {
 		if strings.HasPrefix(f, "-D__ASSEMBLY__") {
 			hasAssemblyDef = true
 			break
@@ -584,18 +603,16 @@ func (g *Generator) compileCcSourcesWithSuffix(mod *eval.EvaluatedModule, suffix
 	asflags = append(asflags, archFlags...)
 	asflags = append(asflags, fmt.Sprintf("-DPLATFORM_SDK_VERSION=%d", g.opts.APILevel))
 	asflags = append(asflags, "-fPIC")
-	// Prioritize user extra asflags: append after auto-generated flags
-	asflags = append(asflags, g.opts.ExtraAsflags...)
-	asflags = dedup(asflags)
+	asflags = append(asflags, envAsflags...)
 
 	if g.opts.IncludeRoot != "" {
-		cflags = g.fixupIncludePaths(cflags)
-		cppflags = g.fixupIncludePaths(cppflags)
+		baseCflags = g.fixupIncludePaths(baseCflags)
+		baseCppflags = g.fixupIncludePaths(baseCppflags)
 		asflags = g.fixupIncludePaths(asflags)
 	}
 
-	cflags = dedup(cflags)
-	cppflags = dedup(cppflags)
+	baseCflags = dedup(baseCflags)
+	baseCppflags = dedup(baseCppflags)
 	conlyflags = dedup(conlyflags)
 
 	// Order-only dependencies for generated headers
@@ -851,8 +868,8 @@ func (g *Generator) compileCcSourcesWithSuffix(mod *eval.EvaluatedModule, suffix
 
 		cxxIncludes = dedup(append(cxxIncludes, "-I"+aidlGenDir))
 		ccIncludes = dedup(append(ccIncludes, "-I"+aidlGenDir))
-		cflags = append(cflags, "-DLIBBINDER_EXPORTED=__attribute__((visibility(\"default\")))")
-		cflags = dedup(cflags)
+		baseCflags = append(baseCflags, "-DLIBBINDER_EXPORTED=__attribute__((visibility(\"default\")))")
+		baseCflags = dedup(baseCflags)
 		orderOnlyDeps = append(orderOnlyDeps, modAidlHeaders...)
 	}
 
@@ -876,21 +893,48 @@ func (g *Generator) compileCcSourcesWithSuffix(mod *eval.EvaluatedModule, suffix
 	objDir := g.objDir(mod.Name + suffix)
 	var objs []string
 
+	filterUserFlags := func(base []string, user []string) []string {
+		if len(user) == 0 {
+			return base
+		}
+		userSet := make(map[string]bool, len(user))
+		for _, u := range user {
+			userSet[u] = true
+		}
+		var res []string
+		for _, b := range base {
+			if !userSet[b] {
+				res = append(res, b)
+			}
+		}
+		return res
+	}
+
 	for _, src := range effectiveSrcs {
 		ext := filepath.Ext(src)
 		rule := "cc_compile"
-		flags := append([]string{}, cflags...)
+		var flags []string
 
 		switch ext {
 		case ".cpp", ".cc", ".cxx":
 			rule = "cxx_compile"
-			flags = append(flags, cppflags...)
+			allUser := append(append([]string{}, userCflags...), userCppflags...)
+			flags = append(flags, filterUserFlags(baseCflags, allUser)...)
+			flags = append(flags, filterUserFlags(baseCppflags, allUser)...)
+			// Explicit user -cflags and -cxxflags always take final priority
+			flags = append(flags, userCflags...)
+			flags = append(flags, userCppflags...)
 		case ".c":
 			rule = "cc_compile"
-			flags = append(flags, conlyflags...)
+			flags = append(flags, filterUserFlags(baseCflags, userCflags)...)
+			flags = append(flags, filterUserFlags(conlyflags, userCflags)...)
+			// Explicit user -cflags always take final priority
+			flags = append(flags, userCflags...)
 		case ".s", ".S":
 			rule = "as_compile"
-			flags = append([]string{}, asflags...)
+			flags = append(flags, filterUserFlags(asflags, userAsflags)...)
+			// Explicit user -asflags always take final priority
+			flags = append(flags, userAsflags...)
 		case ".asm":
 			rule = "asm_nasm"
 		default:
@@ -1289,7 +1333,7 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 		}
 	}
 
-	// Extract explicit CLI includes into Tier 0 (highest precedence)
+	// Extract explicit user CLI includes into Tier 0 (highest precedence)
 	cliCflags := g.opts.CliCflags
 	cliCppflags := g.opts.CliCppflags
 	if len(cliCflags) == 0 && len(cliCppflags) == 0 && len(g.opts.EnvCflags) == 0 && len(g.opts.EnvCppflags) == 0 {
@@ -1297,18 +1341,26 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 		cliCppflags = g.opts.ExtraCppflags
 	}
 
-	var cliCppIncs []string
-	for _, flag := range cliCppflags {
-		if strings.HasPrefix(flag, "-I") || strings.HasPrefix(flag, "-isystem") {
-			cliCppIncs = append(cliCppIncs, flag)
+	extractIncs := func(flags []string) []string {
+		var incs []string
+		for i := 0; i < len(flags); i++ {
+			f := flags[i]
+			if f == "-I" || f == "-isystem" || f == "-iquote" {
+				if i+1 < len(flags) && flags[i+1] != "" && !strings.HasPrefix(flags[i+1], "-") {
+					incs = append(incs, f, flags[i+1])
+					i++
+					continue
+				}
+			}
+			if strings.HasPrefix(f, "-I") || strings.HasPrefix(f, "-isystem") || strings.HasPrefix(f, "-iquote") {
+				incs = append(incs, f)
+			}
 		}
+		return incs
 	}
-	var cliCIncs []string
-	for _, flag := range cliCflags {
-		if strings.HasPrefix(flag, "-I") || strings.HasPrefix(flag, "-isystem") {
-			cliCIncs = append(cliCIncs, flag)
-		}
-	}
+
+	cliCppIncs := extractIncs(cliCppflags)
+	cliCIncs := extractIncs(cliCflags)
 
 	parseIdirafter := func(flags []string) {
 		for i := 0; i < len(flags); i++ {
@@ -1328,7 +1380,7 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 	parseIdirafter(g.opts.EnvCppflags)
 	parseIdirafter(g.opts.EnvCflags)
 
-	// Tier 0: Explicit CLI user includes.
+	// Tier 0: Explicit user includes always have top priority over any other generated includes.
 	// For C++ compilation (cxx_compile), -cppflags includes precede -cflags includes.
 	// For C compilation (cc_compile), -cflags includes precede -cppflags includes.
 	var tier0 []string
@@ -1336,23 +1388,6 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 		tier0 = append(append([]string{}, cliCppIncs...), cliCIncs...)
 	} else {
 		tier0 = append(append([]string{}, cliCIncs...), cliCppIncs...)
-	}
-
-	// When called via Go API without explicit Cli/Env split, move any /apex/ flags to fallback (Tier 1)
-	if len(g.opts.CliCflags) == 0 && len(g.opts.CliCppflags) == 0 && len(g.opts.EnvCflags) == 0 && len(g.opts.EnvCppflags) == 0 {
-		var nonApexTier0 []string
-		for _, flag := range tier0 {
-			if strings.Contains(flag, "/apex/") {
-				tier1 = append(tier1, flag)
-			} else if strings.Contains(flag, "vndk") {
-				if g.opts.Vndk {
-					tier4 = append(tier4, flag)
-				}
-			} else {
-				nonApexTier0 = append(nonApexTier0, flag)
-			}
-		}
-		tier0 = nonApexTier0
 	}
 
 	// Classify ambient environment includes from EnvCflags and EnvCppflags
@@ -1698,15 +1733,16 @@ func stripIncludeFlags(flags []string) []string {
 	var clean []string
 	for i := 0; i < len(flags); i++ {
 		f := flags[i]
-		if f == "-idirafter" {
+		if f == "-I" || f == "-isystem" || f == "-iquote" || f == "-idirafter" {
 			if i+1 < len(flags) && !strings.HasPrefix(flags[i+1], "-") {
 				i++
 			}
 			continue
 		}
-		if !strings.HasPrefix(f, "-I") && !strings.HasPrefix(f, "-isystem") && !strings.HasPrefix(f, "-idirafter") {
-			clean = append(clean, f)
+		if strings.HasPrefix(f, "-I") || strings.HasPrefix(f, "-isystem") || strings.HasPrefix(f, "-iquote") || strings.HasPrefix(f, "-idirafter") {
+			continue
 		}
+		clean = append(clean, f)
 	}
 	return clean
 }
@@ -2181,22 +2217,107 @@ func linkerSearchDirs(flags []string) []string {
 // resolveLinkerArgs implements the dependency-check bypass:
 // shared_libs and static_libs are mapped directly to -l flags and prebuilt paths.
 func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []string, libs []string) {
-	var userLdDirs []string
-	var userLdOther []string
-	for _, f := range g.opts.ExtraLdflags {
-		if strings.HasPrefix(f, "-L") {
-			userLdDirs = append(userLdDirs, f)
-		} else {
-			userLdOther = append(userLdOther, f)
+	cliLdflags := g.opts.CliLdflags
+	if len(cliLdflags) == 0 && len(g.opts.EnvLdflags) == 0 {
+		cliLdflags = g.opts.ExtraLdflags
+	}
+	envLdflags := g.opts.EnvLdflags
+
+	extractLdFlags := func(flags []string) (dirs []string, other []string) {
+		for i := 0; i < len(flags); i++ {
+			f := flags[i]
+			if f == "-L" {
+				if i+1 < len(flags) && flags[i+1] != "" && !strings.HasPrefix(flags[i+1], "-") {
+					dirs = append(dirs, "-L"+flags[i+1])
+					i++
+					continue
+				}
+			}
+			if strings.HasPrefix(f, "-L") {
+				dirs = append(dirs, f)
+			} else {
+				other = append(other, f)
+			}
+		}
+		return dirs, other
+	}
+
+	userLdDirs, userLdOther := extractLdFlags(cliLdflags)
+	envLdDirs, envLdOther := extractLdFlags(envLdflags)
+	bpLdDirs, bpLdOther := extractLdFlags(mod.GetStringList("ldflags"))
+
+	allLdflagsForCheck := append(append(append([]string{}, bpLdOther...), userLdOther...), envLdOther...)
+
+	// 1. Library search directories (-L)
+	// User explicit -L search directories go first so user libraries take absolute search precedence.
+	var ldDirs []string
+	ldDirs = append(ldDirs, userLdDirs...)
+	ldDirs = append(ldDirs, bpLdDirs...)
+	ldDirs = append(ldDirs, envLdDirs...)
+
+	if g.opts.PrebuiltLibDir != "" {
+		ldDirs = append(ldDirs, "-L"+g.opts.PrebuiltLibDir)
+	} else {
+		ldDirs = append(ldDirs, "-L"+g.libDir())
+	}
+
+	var sysrootFlags []string
+	if !g.isHostModule(mod) && g.opts.SysrootDir != "" {
+		for _, sub := range []string{archLibSub(g.opts.TargetArch), "lib64", "lib"} {
+			sysLib := filepath.Join(g.opts.SysrootDir, sub)
+			if fi, err := os.Stat(sysLib); (err == nil && fi.IsDir()) || g.opts.AllowMissingDeps || strings.HasPrefix(g.opts.SysrootDir, "/apex/") {
+				sysrootFlags = append(sysrootFlags, "-L"+sysLib, "-B"+sysLib)
+				break
+			}
+		}
+		if strings.HasPrefix(g.opts.SysrootDir, "/apex/") {
+			if fi, err := os.Stat("/apex/lib64"); (err == nil && fi.IsDir()) || g.opts.AllowMissingDeps || strings.HasPrefix(g.opts.SysrootDir, "/apex/") {
+				sysrootFlags = append(sysrootFlags, "-L/apex/lib64", "-B/apex/lib64")
+			}
 		}
 	}
 
-	ldflags = append([]string{}, mod.GetStringList("ldflags")...)
-	allLdflagsForCheck := append(append([]string{}, ldflags...), g.opts.ExtraLdflags...)
+	// VNDK shared library search paths (if enabled)
+	var vndkLibDirs []string
+	if g.opts.Vndk {
+		vndkLibDirs = append(vndkLibDirs, g.discoverVndkLibDirs()...)
+	}
+
+	// Auto-detect library paths for dependencies from TopDir (ANDROID_BUILD_TOP)
+	var topLibDirs []string
+	topModules := g.GetTopDirModules()
+	allLibs := append(mod.GetStringList("shared_libs"), mod.GetStringList("static_libs")...)
+	allLibs = append(allLibs, mod.GetStringList("whole_static_libs")...)
+	for _, lib := range allLibs {
+		candidates := []string{lib, "lib" + lib, strings.TrimPrefix(lib, "lib")}
+		for _, cand := range candidates {
+			if dir, ok := topModules[cand]; ok {
+				sub := archLibSub(g.opts.TargetArch)
+				subDirs := []string{sub, filepath.Join("out", sub)}
+				for _, sd := range subDirs {
+					lpath := filepath.Join(dir, sd)
+					if fi, err := os.Stat(lpath); err == nil && fi.IsDir() {
+						topLibDirs = append(topLibDirs, "-L"+lpath)
+					}
+				}
+				break
+			}
+		}
+	}
+
+	// Assemble search paths: user -L directories strictly at the front
+	ldflags = append(ldflags, ldDirs...)
+	ldflags = append(ldflags, sysrootFlags...)
+	ldflags = append(ldflags, vndkLibDirs...)
+	ldflags = append(ldflags, topLibDirs...)
+
+	// 2. Base linker flags and options
+	var baseFlags []string
+	baseFlags = append(baseFlags, bpLdOther...)
 
 	if !g.isHostModule(mod) {
-		ldflags = append(ldflags, g.archCodegenFlags()...)
-		ldflags = append(ldflags, g.crossTargetFlags()...)
+		baseFlags = append(baseFlags, g.archCodegenFlags()...)
+		baseFlags = append(baseFlags, g.crossTargetFlags()...)
 
 		// Global Android relocation packing for API >= 30 (SHT_RELR) or API >= 28 (ANDROID_RELR)
 		isPureStatic := (mod.Type == "cc_binary" || mod.Type == "cc_binary_host") &&
@@ -2219,9 +2340,9 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 						targetApi = 34
 					}
 					if targetApi >= 30 {
-						ldflags = append(ldflags, "-Wl,--pack-dyn-relocs=android+relr")
+						baseFlags = append(baseFlags, "-Wl,--pack-dyn-relocs=android+relr")
 					} else if targetApi >= 28 {
-						ldflags = append(ldflags, "-Wl,--pack-dyn-relocs=android")
+						baseFlags = append(baseFlags, "-Wl,--pack-dyn-relocs=android")
 					}
 				}
 			}
@@ -2229,57 +2350,7 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 	} else if g.opts.ClangCxxPath != "" {
 		clangHostLib := filepath.Join(filepath.Dir(filepath.Dir(g.opts.ClangCxxPath)), "lib", "x86_64-unknown-linux-gnu")
 		if fi, err := os.Stat(clangHostLib); err == nil && fi.IsDir() {
-			ldflags = append(ldflags, "-stdlib=libc++", "-L"+clangHostLib, "-Wl,-rpath,"+clangHostLib)
-		}
-	}
-
-	// User -L search directories go first so user libraries take search precedence
-	ldflags = append(ldflags, userLdDirs...)
-
-	if g.opts.PrebuiltLibDir != "" {
-		ldflags = append(ldflags, "-L"+g.opts.PrebuiltLibDir)
-	} else {
-		ldflags = append(ldflags, "-L"+g.libDir())
-	}
-
-	if !g.isHostModule(mod) && g.opts.SysrootDir != "" {
-		for _, sub := range []string{archLibSub(g.opts.TargetArch), "lib64", "lib"} {
-			sysLib := filepath.Join(g.opts.SysrootDir, sub)
-			if fi, err := os.Stat(sysLib); (err == nil && fi.IsDir()) || g.opts.AllowMissingDeps || strings.HasPrefix(g.opts.SysrootDir, "/apex/") {
-				ldflags = append(ldflags, "-L"+sysLib, "-B"+sysLib)
-				break
-			}
-		}
-		if strings.HasPrefix(g.opts.SysrootDir, "/apex/") {
-			if fi, err := os.Stat("/apex/lib64"); (err == nil && fi.IsDir()) || g.opts.AllowMissingDeps || strings.HasPrefix(g.opts.SysrootDir, "/apex/") {
-				ldflags = append(ldflags, "-L/apex/lib64", "-B/apex/lib64")
-			}
-		}
-	}
-
-	// VNDK shared library search paths (if enabled)
-	if g.opts.Vndk {
-		ldflags = append(ldflags, g.discoverVndkLibDirs()...)
-	}
-
-	// Auto-detect library paths for dependencies from TopDir (ANDROID_BUILD_TOP)
-	topModules := g.GetTopDirModules()
-	allLibs := append(mod.GetStringList("shared_libs"), mod.GetStringList("static_libs")...)
-	allLibs = append(allLibs, mod.GetStringList("whole_static_libs")...)
-	for _, lib := range allLibs {
-		candidates := []string{lib, "lib" + lib, strings.TrimPrefix(lib, "lib")}
-		for _, cand := range candidates {
-			if dir, ok := topModules[cand]; ok {
-				sub := archLibSub(g.opts.TargetArch)
-				subDirs := []string{sub, filepath.Join("out", sub)}
-				for _, sd := range subDirs {
-					lpath := filepath.Join(dir, sd)
-					if fi, err := os.Stat(lpath); err == nil && fi.IsDir() {
-						ldflags = append(ldflags, "-L"+lpath)
-					}
-				}
-				break
-			}
+			baseFlags = append(baseFlags, "-stdlib=libc++", "-L"+clangHostLib, "-Wl,-rpath,"+clangHostLib)
 		}
 	}
 
@@ -2342,17 +2413,17 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 	}
 
 	// Version script support
-	for i, f := range ldflags {
+	for i, f := range baseFlags {
 		if strings.HasPrefix(f, "-Wl,--version-script=:") {
 			ref := strings.TrimPrefix(f, "-Wl,--version-script=")
 			resolved := g.resolveReference(ref)
 			if len(resolved) > 0 {
-				ldflags[i] = "-Wl,--version-script=" + resolved[0]
+				baseFlags[i] = "-Wl,--version-script=" + resolved[0]
 			}
 		}
 	}
 	hasVersionScript := false
-	for _, f := range ldflags {
+	for _, f := range append(baseFlags, userLdOther...) {
 		if strings.HasPrefix(f, "-Wl,--version-script=") {
 			hasVersionScript = true
 			break
@@ -2368,7 +2439,7 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 		} else if mod.Dir != "" && mod.Dir != "." && !filepath.IsAbs(vs) {
 			vsPath = filepath.Clean(filepath.Join(mod.Dir, vs))
 		}
-		ldflags = append(ldflags, "-Wl,--version-script="+vsPath)
+		baseFlags = append(baseFlags, "-Wl,--version-script="+vsPath)
 		hasVersionScript = true
 	}
 	if !hasVersionScript {
@@ -2377,7 +2448,7 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 			if outs, ok := g.moduleOutputs[cand]; ok {
 				for _, o := range outs {
 					if strings.HasSuffix(o, ".version_script") {
-						ldflags = append(ldflags, "-Wl,--version-script="+o)
+						baseFlags = append(baseFlags, "-Wl,--version-script="+o)
 						hasVersionScript = true
 						break
 					}
@@ -2395,7 +2466,7 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 		if mod.Dir != "" && mod.Dir != "." && !filepath.IsAbs(ls) {
 			lsPath = filepath.Clean(filepath.Join(mod.Dir, ls))
 		}
-		ldflags = append(ldflags, "-T"+lsPath)
+		baseFlags = append(baseFlags, "-T"+lsPath)
 	}
 
 	// Prefix mode injects RUNTIME library discovery only: link edges gain
@@ -2407,13 +2478,26 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 	// exactly the pre--prefix behavior, and nothing is staged or installed:
 	// build outputs always stay in out/.
 	if g.prefixMode() {
-		ldflags = append(ldflags,
+		baseFlags = append(baseFlags,
 			"-Wl,-rpath,"+filepath.Join(g.opts.Prefix, g.prefixLibSub()),
 			"-Wl,-rpath,$$ORIGIN/../"+g.prefixLibSub(),
 		)
 	}
 
-	// Prioritize user general linker flags: append at the end so user options override auto-generated flags
+	baseFlags = append(baseFlags, envLdOther...)
+
+	// Filter out any exact duplicate of userLdOther from earlier flags so user flags strictly reside at the end
+	userOtherSet := make(map[string]bool, len(userLdOther))
+	for _, f := range userLdOther {
+		userOtherSet[f] = true
+	}
+	var filteredBase []string
+	for _, f := range baseFlags {
+		if !userOtherSet[f] {
+			filteredBase = append(filteredBase, f)
+		}
+	}
+	ldflags = append(ldflags, filteredBase...)
 	ldflags = append(ldflags, userLdOther...)
 
 	return dedup(ldflags), libs

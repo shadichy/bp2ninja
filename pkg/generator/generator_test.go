@@ -932,8 +932,8 @@ func TestEnvironmentFlagOverridesInRules(t *testing.T) {
 	if !strings.Contains(content, "command = $cc -MD -MF $out.d $asflags $includes -c $in -o $out") {
 		t.Errorf("Expected as_compile rule with $asflags before $includes without shell overrides, got:\n%s", content)
 	}
-	if !strings.Contains(content, "${LDFLAGS}") {
-		t.Errorf("Expected ${LDFLAGS} in link rules, got:\n%s", content)
+	if strings.Contains(content, "${LDFLAGS}") {
+		t.Errorf("Did not expect ${LDFLAGS} in link rules, got:\n%s", content)
 	}
 }
 
@@ -4458,6 +4458,92 @@ func TestProtobufNdkAlias(t *testing.T) {
 	content := buf.String()
 	if !strings.Contains(content, "-lprotobuf-lite") {
 		t.Errorf("Expected -lprotobuf-lite for libprotobuf-cpp-lite-ndk, got:\n%s", content)
+	}
+}
+
+func TestExplicitUserFlagsPriority(t *testing.T) {
+	var buf bytes.Buffer
+	nw := ninja.NewWriter(&buf)
+	opts := DefaultOptions(".", "out")
+	opts.CliCflags = []string{"-I/user/c_inc", "-O0", "-DUSER_MACRO=1"}
+	opts.CliCppflags = []string{"-I/user/cxx_inc", "-Wno-error", "-std=c++20"}
+	opts.CliLdflags = []string{"-L/user/lib", "-Wl,-rpath,/user/lib", "-Wl,-z,now"}
+	gen := New(opts, nw, nil)
+
+	mod := &eval.EvaluatedModule{
+		Type: "cc_binary",
+		Name: "priority_bin",
+		Properties: map[string]interface{}{
+			"name":     "priority_bin",
+			"srcs":     []interface{}{"main.cpp"},
+			"cflags":   []interface{}{"-O2", "-DUSER_MACRO=0", "-I/bp/inc"},
+			"cppflags": []interface{}{"-Werror", "-std=c++17"},
+			"ldflags":  []interface{}{"-L/bp/lib", "-Wl,-z,lazy"},
+		},
+	}
+
+	if err := gen.Generate([]*eval.EvaluatedModule{mod}); err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+
+	content := buf.String()
+
+	// 1. Verify include precedence: /user/cxx_inc and /user/c_inc before /bp/inc
+	idxUserCxxInc := strings.Index(content, "-I/user/cxx_inc")
+	idxUserCInc := strings.Index(content, "-I/user/c_inc")
+	idxBpInc := strings.Index(content, "-I/bp/inc")
+	if idxUserCxxInc == -1 || idxUserCInc == -1 || idxBpInc == -1 {
+		t.Fatalf("Expected include dirs in generated ninja output, got:\n%s", content)
+	}
+	if idxUserCxxInc > idxBpInc || idxUserCInc > idxBpInc {
+		t.Errorf("User includes must precede blueprint includes: userCxx=%d, userC=%d, bp=%d", idxUserCxxInc, idxUserCInc, idxBpInc)
+	}
+
+	// 2. Verify compilation flag precedence: user flags placed at the end so they override blueprint flags
+	idxO2 := strings.Index(content, "-O2")
+	idxO0 := strings.Index(content, "-O0")
+	if idxO2 == -1 || idxO0 == -1 || idxO0 < idxO2 {
+		t.Errorf("Expected user -O0 to follow blueprint -O2 for command-line override: O2=%d, O0=%d", idxO2, idxO0)
+	}
+
+	idxMacro0 := strings.Index(content, "-DUSER_MACRO=0")
+	idxMacro1 := strings.Index(content, "-DUSER_MACRO=1")
+	if idxMacro0 == -1 || idxMacro1 == -1 || idxMacro1 < idxMacro0 {
+		t.Errorf("Expected user -DUSER_MACRO=1 to follow blueprint -DUSER_MACRO=0: m0=%d, m1=%d", idxMacro0, idxMacro1)
+	}
+
+	idxWerror := strings.Index(content, "-Werror")
+	idxWnoError := strings.Index(content, "-Wno-error")
+	if idxWerror == -1 || idxWnoError == -1 || idxWnoError < idxWerror {
+		t.Errorf("Expected user -Wno-error to follow blueprint -Werror: Werror=%d, WnoError=%d", idxWerror, idxWnoError)
+	}
+
+	idxCpp17 := strings.Index(content, "-std=c++17")
+	idxCpp20 := strings.Index(content, "-std=c++20")
+	if idxCpp17 == -1 || idxCpp20 == -1 || idxCpp20 < idxCpp17 {
+		t.Errorf("Expected user -std=c++20 to follow blueprint -std=c++17: cpp17=%d, cpp20=%d", idxCpp17, idxCpp20)
+	}
+
+	// 3. Verify linker flag precedence:
+	// -L search paths: user -L/user/lib must precede blueprint -L/bp/lib and generated -Lout/lib64
+	idxUserLib := strings.Index(content, "-L/user/lib")
+	idxBpLib := strings.Index(content, "-L/bp/lib")
+	idxOutLib := strings.Index(content, "-Lout/lib64")
+	if idxUserLib == -1 || idxBpLib == -1 || idxOutLib == -1 {
+		t.Fatalf("Expected linker -L dirs in generated output, got:\n%s", content)
+	}
+	if idxUserLib > idxBpLib || idxUserLib > idxOutLib {
+		t.Errorf("User -L/user/lib must precede -L/bp/lib and -Lout/lib64: user=%d, bp=%d, out=%d", idxUserLib, idxBpLib, idxOutLib)
+	}
+
+	// Linker general flags: user options (-Wl,-z,now, -Wl,-rpath,/user/lib) must follow blueprint options (-Wl,-z,lazy)
+	idxZlazy := strings.Index(content, "-Wl,-z,lazy")
+	idxZnow := strings.Index(content, "-Wl,-z,now")
+	if idxZlazy == -1 || idxZnow == -1 || idxZnow < idxZlazy {
+		t.Errorf("Expected user -Wl,-z,now to follow blueprint -Wl,-z,lazy: zlazy=%d, znow=%d", idxZlazy, idxZnow)
+	}
+	if !strings.Contains(content, "-Wl,-rpath,/user/lib") {
+		t.Errorf("Expected user -Wl,-rpath,/user/lib in linker output, got:\n%s", content)
 	}
 }
 

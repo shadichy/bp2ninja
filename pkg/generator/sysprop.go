@@ -80,12 +80,17 @@ func (g *Generator) generateSyspropLibrary(mod *eval.EvaluatedModule) ([]string,
 
 func (g *Generator) emitSyspropJavaBuildEdge(mod *eval.EvaluatedModule, propFiles []string, genDir string, jarTarget string) error {
 	syspropJava := ""
-	if p, err := exec.LookPath("sysprop_java"); err == nil && p != "" {
-		syspropJava = p
-	} else if p, err := exec.LookPath("sysprop-cli"); err == nil && p != "" {
-		syspropJava = p
-	} else {
+	if g.opts.TopDir != "" {
 		syspropJava = g.findPrebuiltHostTool("sysprop_java")
+	}
+	if syspropJava == "" {
+		if p, err := exec.LookPath("sysprop_java"); err == nil && p != "" {
+			syspropJava = p
+		} else if p, err := exec.LookPath("sysprop-cli"); err == nil && p != "" {
+			syspropJava = p
+		} else {
+			syspropJava = g.findPrebuiltHostTool("sysprop_java")
+		}
 	}
 	if syspropJava == "" {
 		// Ninja consumes one $ layer, so $$ emits a literal $ to the shell.

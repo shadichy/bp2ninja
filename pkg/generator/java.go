@@ -1083,14 +1083,22 @@ func (g *Generator) compileJavaKotlin(mod *eval.EvaluatedModule, jarTarget strin
 
 		protoDir := filepath.Join(classesDir, "protogen")
 		protoc := ""
-		if p, err := exec.LookPath("aprotoc"); err == nil && p != "" {
-			protoc = p
-		} else if p, err := exec.LookPath("protoc"); err == nil && p != "" {
-			protoc = p
-		} else {
+		if g.opts.TopDir != "" {
 			protoc = g.findPrebuiltHostTool("aprotoc")
 			if protoc == "" {
 				protoc = g.findPrebuiltHostTool("protoc")
+			}
+		}
+		if protoc == "" {
+			if p, err := exec.LookPath("aprotoc"); err == nil && p != "" {
+				protoc = p
+			} else if p, err := exec.LookPath("protoc"); err == nil && p != "" {
+				protoc = p
+			} else {
+				protoc = g.findPrebuiltHostTool("aprotoc")
+				if protoc == "" {
+					protoc = g.findPrebuiltHostTool("protoc")
+				}
 			}
 		}
 		if protoc == "" {
@@ -1136,10 +1144,15 @@ func (g *Generator) compileJavaKotlin(mod *eval.EvaluatedModule, jarTarget strin
 		var outFlag string
 		if protoType == "nano" {
 			plugin := ""
-			if p, err := exec.LookPath("protoc-gen-javanano"); err == nil && p != "" {
-				plugin = p
-			} else {
+			if g.opts.TopDir != "" {
 				plugin = g.findPrebuiltHostTool("protoc-gen-javanano")
+			}
+			if plugin == "" {
+				if p, err := exec.LookPath("protoc-gen-javanano"); err == nil && p != "" {
+					plugin = p
+				} else {
+					plugin = g.findPrebuiltHostTool("protoc-gen-javanano")
+				}
 			}
 			if plugin == "" {
 				plugin = "protoc-gen-javanano"

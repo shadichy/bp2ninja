@@ -1203,45 +1203,17 @@ func main() {
 		}
 	}
 
-	if !ccPassed {
-		if envCC := os.Getenv("CC"); envCC != "" {
-			clangPath = envCC
-		} else if p, err := exec.LookPath(clangPath); err == nil && p != "" {
-			clangPath = p
-		}
-	}
-	if !cxxPassed {
-		if envCXX := os.Getenv("CXX"); envCXX != "" {
-			clangCxxPath = envCXX
-		} else if p, err := exec.LookPath(clangCxxPath); err == nil && p != "" {
-			clangCxxPath = p
-		}
-	}
-	if !ldPassed {
-		if envLD := os.Getenv("LD"); envLD != "" {
-			ldPath = envLD
-		} else if p, err := exec.LookPath(ldPath); err == nil && p != "" {
-			ldPath = p
-		} else if p, err := exec.LookPath("ld"); err == nil && p != "" {
-			ldPath = p
-		}
-	}
 	arPath := "ar"
-	if envAR := os.Getenv("AR"); envAR != "" {
-		arPath = envAR
-	} else if p, err := exec.LookPath("llvm-ar"); err == nil && p != "" {
-		arPath = p
-	} else if p, err := exec.LookPath("ar"); err == nil && p != "" {
-		arPath = p
-	}
-
 	targetTriple := ndk.ArchitectureToTriple(arch)
+	var stripPath string
+	var objcopyPath string
 	if activeNDK != nil {
 		tc, err := activeNDK.GetToolchain(arch, apiLevel)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error configuring NDK toolchain: %v\n", err)
 			os.Exit(1)
 		}
+		// If NDK is enabled, prioritize NDK-structured tools over PATH
 		if !ccPassed {
 			clangPath = tc.CC
 		}
@@ -1254,12 +1226,50 @@ func main() {
 		if tc.LD != "" && !ldPassed && os.Getenv("LD") == "" {
 			ldPath = tc.LD
 		}
+		if tc.Strip != "" {
+			stripPath = tc.Strip
+		}
+		if tc.Objcopy != "" {
+			objcopyPath = tc.Objcopy
+		}
 		if sysrootDir == "" {
 			sysrootDir = tc.Sysroot
 		}
 		targetTriple = tc.TargetTriple
 		fmt.Printf("[bp2ninja] Using Android NDK %s (%s, API %d) -> %s\n",
 			activeNDK.Version, arch, apiLevel, clangPath)
+	} else {
+		// NDK not enabled: check environment variables, then PATH
+		if !ccPassed {
+			if envCC := os.Getenv("CC"); envCC != "" {
+				clangPath = envCC
+			} else if p, err := exec.LookPath(clangPath); err == nil && p != "" {
+				clangPath = p
+			}
+		}
+		if !cxxPassed {
+			if envCXX := os.Getenv("CXX"); envCXX != "" {
+				clangCxxPath = envCXX
+			} else if p, err := exec.LookPath(clangCxxPath); err == nil && p != "" {
+				clangCxxPath = p
+			}
+		}
+		if !ldPassed {
+			if envLD := os.Getenv("LD"); envLD != "" {
+				ldPath = envLD
+			} else if p, err := exec.LookPath(ldPath); err == nil && p != "" {
+				ldPath = p
+			} else if p, err := exec.LookPath("ld"); err == nil && p != "" {
+				ldPath = p
+			}
+		}
+		if envAR := os.Getenv("AR"); envAR != "" {
+			arPath = envAR
+		} else if p, err := exec.LookPath("llvm-ar"); err == nil && p != "" {
+			arPath = p
+		} else if p, err := exec.LookPath("ar"); err == nil && p != "" {
+			arPath = p
+		}
 	}
 
 	// 4. Set up Generator options
@@ -1272,25 +1282,31 @@ func main() {
 	opts.ClangCxxPath = clangCxxPath
 	opts.ArPath = arPath
 	opts.LdPath = ldPath
-	opts.HidlGenPath = resolveCommandTool(passedFlags["hidl-gen"], hidlGenPath, "HIDL_GEN", "hidl-gen",
+	if stripPath != "" {
+		opts.StripPath = stripPath
+	}
+	if objcopyPath != "" {
+		opts.ObjcopyPath = objcopyPath
+	}
+	opts.HidlGenPath = resolveCommandTool(passedFlags["hidl-gen"], hidlGenPath, "HIDL_GEN", "hidl-gen", topDir,
 		filepath.Join(topDir, "prebuilts/build-tools/linux-x86/bin/hidl-gen"),
 		"/opt/android/system/tools/hidl/bin/hidl-gen",
 	)
 
-	opts.XsdcPath = resolveCommandTool(passedFlags["xsdc"], xsdcPath, "XSDC", "xsdc",
+	opts.XsdcPath = resolveCommandTool(passedFlags["xsdc"], xsdcPath, "XSDC", "xsdc", topDir,
 		filepath.Join(topDir, "prebuilts/host/xsdc/bin/xsdc"),
 		"/opt/xsdc/bin/xsdc",
 	)
 
-	opts.ConvLinkerConfigPath = resolveCommandTool(passedFlags["conv-linker-config"], convLinkerConfigPath, "CONV_LINKER_CONFIG", "conv_linker_config",
+	opts.ConvLinkerConfigPath = resolveCommandTool(passedFlags["conv-linker-config"], convLinkerConfigPath, "CONV_LINKER_CONFIG", "conv_linker_config", topDir,
 		filepath.Join(topDir, "out/host/linux-x86/bin/conv_linker_config"),
 	)
 
-	opts.XmllintPath = resolveCommandTool(passedFlags["xmllint"], xmllintPath, "XMLLINT", "xmllint")
-	opts.MkbootimgPath = resolveCommandTool(passedFlags["mkbootimg"], mkbootimgPath, "MKBOOTIMG", "mkbootimg")
-	opts.AvbtoolPath = resolveCommandTool(passedFlags["avbtool"], avbtoolPath, "AVBTOOL", "avbtool")
-	opts.LpmakePath = resolveCommandTool(passedFlags["lpmake"], lpmakePath, "LPMAKE", "lpmake")
-	opts.CompatConfigPath = resolveCommandTool(passedFlags["compat-config"], compatConfigPath, "PROCESS_COMPAT_CONFIG", "process-compat-config")
+	opts.XmllintPath = resolveCommandTool(passedFlags["xmllint"], xmllintPath, "XMLLINT", "xmllint", topDir)
+	opts.MkbootimgPath = resolveCommandTool(passedFlags["mkbootimg"], mkbootimgPath, "MKBOOTIMG", "mkbootimg", topDir)
+	opts.AvbtoolPath = resolveCommandTool(passedFlags["avbtool"], avbtoolPath, "AVBTOOL", "avbtool", topDir)
+	opts.LpmakePath = resolveCommandTool(passedFlags["lpmake"], lpmakePath, "LPMAKE", "lpmake", topDir)
+	opts.CompatConfigPath = resolveCommandTool(passedFlags["compat-config"], compatConfigPath, "PROCESS_COMPAT_CONFIG", "process-compat-config", topDir)
 
 	if envEnc := os.Getenv("JAVA_ENCODING"); envEnc != "" && javaEncoding == "UTF-8" {
 		javaEncoding = envEnc
@@ -1346,17 +1362,17 @@ func main() {
 	opts.ExtraJavacflags = extraJavacflags
 
 	opts.Cargo = cargo
-	opts.CargoPath = resolveCommandTool(passedFlags["cargo-path"], cargoPath, "CARGO", "cargo")
+	opts.CargoPath = resolveCommandTool(passedFlags["cargo-path"], cargoPath, "CARGO", "cargo", topDir)
 	opts.CargoOutDir = cargoOutDir
 	opts.CargoOffline = cargoOffline
 
-	opts.BindgenPath = resolveCommandTool(passedFlags["bindgen-path"], bindgenPath, "BINDGEN", "bindgen")
-	opts.AidlPath = resolveCommandTool(passedFlags["aidl"], aidlPath, "AIDL", "aidl")
-	opts.MetalavaPath = resolveCommandTool(passedFlags["metalava"], metalavaPath, "METALAVA", "metalava")
-	opts.Aapt2Path = resolveCommandTool(passedFlags["aapt2"], aapt2Path, "AAPT2", "aapt2")
-	opts.JavacPath = resolveCommandTool(passedFlags["javac"], javacPath, "JAVAC", "javac")
-	opts.JarPath = resolveCommandTool(passedFlags["jar"], jarPath, "JAR", "jar")
-	opts.TurbinePath = resolveCommandTool(passedFlags["turbine"], turbinePath, "TURBINE", "turbine")
+	opts.BindgenPath = resolveCommandTool(passedFlags["bindgen-path"], bindgenPath, "BINDGEN", "bindgen", topDir)
+	opts.AidlPath = resolveCommandTool(passedFlags["aidl"], aidlPath, "AIDL", "aidl", topDir)
+	opts.MetalavaPath = resolveCommandTool(passedFlags["metalava"], metalavaPath, "METALAVA", "metalava", topDir)
+	opts.Aapt2Path = resolveCommandTool(passedFlags["aapt2"], aapt2Path, "AAPT2", "aapt2", topDir)
+	opts.JavacPath = resolveCommandTool(passedFlags["javac"], javacPath, "JAVAC", "javac", topDir)
+	opts.JarPath = resolveCommandTool(passedFlags["jar"], jarPath, "JAR", "jar", topDir)
+	opts.TurbinePath = resolveCommandTool(passedFlags["turbine"], turbinePath, "TURBINE", "turbine", topDir)
 
 	opts.SkipAbiLevel = skipAbiLevel
 	opts.DisableSkipAbis = disableSkipAbis
@@ -1540,7 +1556,7 @@ func main() {
 	}
 }
 
-func resolveCommandTool(explicitPassed bool, explicitVal string, envName string, defaultTool string, inTreeFallbacks ...string) string {
+func resolveCommandTool(explicitPassed bool, explicitVal string, envName string, defaultTool string, topDir string, inTreeFallbacks ...string) string {
 	if explicitPassed && explicitVal != "" {
 		return explicitVal
 	}
@@ -1549,15 +1565,30 @@ func resolveCommandTool(explicitPassed bool, explicitVal string, envName string,
 			return envVal
 		}
 	}
+	// If -top supplied, prioritize tools/commands from tree over PATH
+	if topDir != "" {
+		for _, cand := range inTreeFallbacks {
+			if cand == "" {
+				continue
+			}
+			if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+				return cand
+			}
+		}
+	}
+	// Next find from PATH
 	if p, err := exec.LookPath(defaultTool); err == nil && p != "" {
 		return p
 	}
-	for _, cand := range inTreeFallbacks {
-		if cand == "" {
-			continue
-		}
-		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
-			return cand
+	// Fallback to inTreeFallbacks (e.g. system fallbacks) if topDir was not supplied
+	if topDir == "" {
+		for _, cand := range inTreeFallbacks {
+			if cand == "" {
+				continue
+			}
+			if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+				return cand
+			}
 		}
 	}
 	if explicitVal != "" {

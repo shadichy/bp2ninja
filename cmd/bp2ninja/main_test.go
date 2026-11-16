@@ -242,26 +242,34 @@ func TestEnableNdkFlag(t *testing.T) {
 
 func TestResolveCommandTool(t *testing.T) {
 	tmpDir := t.TempDir()
+	treeBin := filepath.Join(tmpDir, "prebuilts/tree-sh")
+	if err := os.MkdirAll(filepath.Dir(treeBin), 0755); err != nil {
+		t.Fatalf("failed to create dummy tree dir: %v", err)
+	}
+	if err := os.WriteFile(treeBin, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatalf("failed to write dummy tree bin: %v", err)
+	}
+
 	fallbackBin := filepath.Join(tmpDir, "fallback-tool")
 	if err := os.WriteFile(fallbackBin, []byte("#!/bin/sh\n"), 0755); err != nil {
 		t.Fatalf("failed to write dummy fallback bin: %v", err)
 	}
 
 	// 1. Explicit flag provided
-	res := resolveCommandTool(true, "/custom/path/tool", "TEST_TOOL", "sh", fallbackBin)
+	res := resolveCommandTool(true, "/custom/path/tool", "TEST_TOOL", "sh", "", fallbackBin)
 	if res != "/custom/path/tool" {
 		t.Errorf("expected explicit flag '/custom/path/tool', got %q", res)
 	}
 
-	// 2. Env variable takes precedence over PATH if explicit flag was not passed
+	// 2. Env variable takes precedence if explicit flag was not passed
 	t.Setenv("TEST_TOOL_VAR", "/env/path/tool")
-	res = resolveCommandTool(false, "default-tool", "TEST_TOOL_VAR", "sh", fallbackBin)
+	res = resolveCommandTool(false, "default-tool", "TEST_TOOL_VAR", "sh", "", fallbackBin)
 	if res != "/env/path/tool" {
 		t.Errorf("expected env var '/env/path/tool', got %q", res)
 	}
 
-	// 3. System PATH takes precedence over in-tree / filesystem fallback
-	res = resolveCommandTool(false, "sh", "NON_EXISTENT_ENV_XYZ", "sh", fallbackBin)
+	// 3. When -top is NOT supplied (topDir == ""), system PATH takes precedence over fallbacks
+	res = resolveCommandTool(false, "sh", "NON_EXISTENT_ENV_XYZ", "sh", "", fallbackBin)
 	expectedSh, err := exec.LookPath("sh")
 	if err == nil && expectedSh != "" {
 		if res != expectedSh {
@@ -269,14 +277,20 @@ func TestResolveCommandTool(t *testing.T) {
 		}
 	}
 
-	// 4. In-tree fallback is used when tool is NOT in PATH and env is not set
-	res = resolveCommandTool(false, "nonexistent-tool-xyz", "NON_EXISTENT_ENV_XYZ", "nonexistent-tool-xyz", fallbackBin)
+	// 4. When -top IS supplied (topDir != ""), in-tree tool takes precedence over system PATH
+	res = resolveCommandTool(false, "sh", "NON_EXISTENT_ENV_XYZ", "sh", tmpDir, treeBin)
+	if res != treeBin {
+		t.Errorf("expected in-tree tool %q to take precedence over PATH when -top supplied, got %q", treeBin, res)
+	}
+
+	// 5. In-tree fallback is used when tool is NOT in PATH and env is not set
+	res = resolveCommandTool(false, "nonexistent-tool-xyz", "NON_EXISTENT_ENV_XYZ", "nonexistent-tool-xyz", "", fallbackBin)
 	if res != fallbackBin {
 		t.Errorf("expected fallbackBin %q when not in PATH, got %q", fallbackBin, res)
 	}
 
-	// 5. Default tool name returned when neither PATH nor fallback exists
-	res = resolveCommandTool(false, "nonexistent-tool-xyz", "NON_EXISTENT_ENV_XYZ", "nonexistent-tool-xyz", "/path/to/nothing")
+	// 6. Default tool name returned when neither PATH nor fallback exists
+	res = resolveCommandTool(false, "nonexistent-tool-xyz", "NON_EXISTENT_ENV_XYZ", "nonexistent-tool-xyz", "", "/path/to/nothing")
 	if res != "nonexistent-tool-xyz" {
 		t.Errorf("expected default tool name 'nonexistent-tool-xyz', got %q", res)
 	}

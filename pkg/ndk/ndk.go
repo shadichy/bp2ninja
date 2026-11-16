@@ -30,6 +30,8 @@ type ToolchainConfig struct {
 	CXX          string
 	AR           string
 	LD           string
+	Strip        string
+	Objcopy      string
 	Sysroot      string
 	TargetTriple string
 	APILevel     int
@@ -354,11 +356,23 @@ func (n *NDKInfo) GetToolchain(arch string, apiLevel int) (*ToolchainConfig, err
 		ld = "ld.lld"
 	}
 
+	strip := filepath.Join(binDir, "llvm-strip")
+	if _, err := os.Stat(strip); err != nil {
+		strip = "llvm-strip"
+	}
+
+	objcopy := filepath.Join(binDir, "llvm-objcopy")
+	if _, err := os.Stat(objcopy); err != nil {
+		objcopy = "llvm-objcopy"
+	}
+
 	return &ToolchainConfig{
 		CC:           cc,
 		CXX:          cxx,
 		AR:           ar,
 		LD:           ld,
+		Strip:        strip,
+		Objcopy:      objcopy,
 		Sysroot:      n.SysrootDir,
 		TargetTriple: triple,
 		APILevel:     apiLevel,

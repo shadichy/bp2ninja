@@ -197,3 +197,20 @@ func TestCliEnvFlagPrecedenceStructure(t *testing.T) {
 		t.Errorf("Expected env include after CLI flags, got %s", combined[2])
 	}
 }
+
+func TestLookTool(t *testing.T) {
+	// A standard system binary should be found
+	if err := lookTool("sh"); err != nil {
+		t.Errorf("expected 'sh' to be found, got: %v", err)
+	}
+
+	// Non-existent command should fail
+	if err := lookTool("non_existent_binary_xyz_12345"); err == nil {
+		t.Errorf("expected non_existent_binary_xyz_12345 to fail, got nil error")
+	}
+
+	// Empty command should fail
+	if err := lookTool(""); err == nil {
+		t.Errorf("expected empty command to fail, got nil error")
+	}
+}

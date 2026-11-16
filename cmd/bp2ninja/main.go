@@ -688,6 +688,28 @@ func main() {
 		return
 	}
 
+	var (
+		ccPassed   bool
+		cxxPassed  bool
+		ldPassed   bool
+		ndkPassed  bool
+		archPassed bool
+	)
+	flag.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "cc":
+			ccPassed = true
+		case "cxx":
+			cxxPassed = true
+		case "ld":
+			ldPassed = true
+		case "ndk":
+			ndkPassed = true
+		case "arch":
+			archPassed = true
+		}
+	})
+
 	if len(positional) > 0 {
 		bpFile = positional[0]
 	}
@@ -873,26 +895,12 @@ func main() {
 		}
 	}
 
-	if isHost {
-		if envCC := os.Getenv("CC"); envCC != "" && clangPath == "clang" {
-			clangPath = envCC
-		}
-		if envCXX := os.Getenv("CXX"); envCXX != "" && clangCxxPath == "clang++" {
-			clangCxxPath = envCXX
-		}
-		archPassed := false
-		flag.Visit(func(f *flag.Flag) {
-			if f.Name == "arch" {
-				archPassed = true
-			}
-		})
-		if !archPassed {
-			switch runtime.GOARCH {
-			case "amd64":
-				arch = "x86_64"
-			case "arm64":
-				arch = "arm64"
-			}
+	if isHost && !archPassed {
+		switch runtime.GOARCH {
+		case "amd64":
+			arch = "x86_64"
+		case "arm64":
+			arch = "arm64"
 		}
 	}
 
@@ -1170,27 +1178,39 @@ func main() {
 		os.Exit(1)
 	}
 
-	// 3.5. Resolve Android NDK if requested or configured (target only)
+	// 3.5. Resolve Android NDK only if -ndk flag is provided (target only)
 	var activeNDK *ndk.NDKInfo
-	if !isHost {
-		if ndkPath != "" || ndkVersion != "" {
-			resolved, err := ndk.ResolveNDK(ndkPath, ndkVersion)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error resolving Android NDK: %v\n", err)
-				os.Exit(1)
-			}
-			activeNDK = resolved
-		} else if envNdk := os.Getenv("ANDROID_NDK"); envNdk != "" && os.Getenv("USE_NDK") == "1" {
-			if resolved, err := ndk.ResolveNDK(envNdk, ""); err == nil {
-				activeNDK = resolved
-			}
+	if !isHost && ndkPassed && ndkPath != "" {
+		resolved, err := ndk.ResolveNDK(ndkPath, ndkVersion)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error resolving Android NDK: %v\n", err)
+			os.Exit(1)
 		}
+		activeNDK = resolved
 	}
 
+	if !ccPassed {
+		if envCC := os.Getenv("CC"); envCC != "" {
+			clangPath = envCC
+		}
+	}
+	if !cxxPassed {
+		if envCXX := os.Getenv("CXX"); envCXX != "" {
+			clangCxxPath = envCXX
+		}
+	}
+	if !ldPassed {
+		if envLD := os.Getenv("LD"); envLD != "" {
+			ldPath = envLD
+		}
+	}
 	arPath := "ar"
-	if _, err := exec.LookPath("llvm-ar"); err == nil {
+	if envAR := os.Getenv("AR"); envAR != "" {
+		arPath = envAR
+	} else if _, err := exec.LookPath("llvm-ar"); err == nil {
 		arPath = "llvm-ar"
 	}
+
 	targetTriple := ndk.ArchitectureToTriple(arch)
 	if activeNDK != nil {
 		tc, err := activeNDK.GetToolchain(arch, apiLevel)
@@ -1198,16 +1218,16 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Error configuring NDK toolchain: %v\n", err)
 			os.Exit(1)
 		}
-		if clangPath == "clang" {
+		if !ccPassed {
 			clangPath = tc.CC
 		}
-		if clangCxxPath == "clang++" {
+		if !cxxPassed {
 			clangCxxPath = tc.CXX
 		}
-		if tc.AR != "" {
+		if tc.AR != "" && os.Getenv("AR") == "" {
 			arPath = tc.AR
 		}
-		if tc.LD != "" && ldPath == "ld.lld" {
+		if tc.LD != "" && !ldPassed && os.Getenv("LD") == "" {
 			ldPath = tc.LD
 		}
 		if sysrootDir == "" {
@@ -1479,6 +1499,10 @@ func main() {
 		opts.MainNinjaFile = outFile
 	}
 
+	if activeNDK == nil {
+		validateEnvironmentTools(evalCtx.Modules, targets, opts)
+	}
+
 	// 5. Open output file and generate Ninja rules
 	if err := os.MkdirAll(filepath.Dir(outFile), 0755); err != nil && filepath.Dir(outFile) != "." {
 		fmt.Fprintf(os.Stderr, "Error creating output directory: %v\n", err)
@@ -1543,5 +1567,150 @@ func main() {
 	}
 	if enableTests {
 		fmt.Printf("[bp2ninja] Wrote test suite %s (run: ninja -f %s)\n", opts.TestOutFile, opts.TestOutFile)
+	}
+}
+
+func lookTool(t string) error {
+	fields := strings.Fields(t)
+	if len(fields) == 0 {
+		return fmt.Errorf("empty command")
+	}
+	_, err := exec.LookPath(fields[0])
+	return err
+}
+
+func validateEnvironmentTools(
+	modules []*eval.EvaluatedModule,
+	targets []string,
+	opts generator.Options,
+) {
+	targetMap := make(map[string]bool)
+	for _, t := range targets {
+		targetMap[t] = true
+	}
+	if len(targetMap) > 0 {
+		for _, mod := range modules {
+			if targetMap[mod.Name] {
+				for _, dep := range mod.GetStringList("static_libs") {
+					targetMap[dep] = true
+				}
+				for _, dep := range mod.GetStringList("whole_static_libs") {
+					targetMap[dep] = true
+				}
+				for _, dep := range mod.GetStringList("shared_libs") {
+					targetMap[dep] = true
+				}
+			}
+		}
+	}
+
+	needsC := false
+	needsCxx := false
+	needsAr := false
+	needsAidl := false
+	needsHidl := false
+	needsXsdc := false
+	needsJava := false
+	needsRust := false
+
+	for _, mod := range modules {
+		if len(targetMap) > 0 && !targetMap[mod.Name] {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(mod.Type, "cc_") || strings.HasPrefix(mod.Type, "art_cc_"):
+			if mod.Type == "cc_library_headers" || mod.Type == "cc_defaults" || mod.Type == "art_cc_defaults" {
+				continue
+			}
+			srcs := mod.GetStringList("srcs")
+			hasC := false
+			hasCxx := false
+			for _, s := range srcs {
+				ext := filepath.Ext(s)
+				if ext == ".c" || ext == ".s" || ext == ".S" {
+					hasC = true
+				} else if ext == ".cpp" || ext == ".cc" || ext == ".cxx" {
+					hasCxx = true
+				}
+			}
+			if len(srcs) == 0 || hasCxx {
+				needsCxx = true
+			}
+			if hasC {
+				needsC = true
+			}
+			if strings.Contains(mod.Type, "static") {
+				needsAr = true
+			}
+		case mod.Type == "aidl_interface":
+			needsAidl = true
+		case mod.Type == "hidl_interface":
+			needsHidl = true
+		case mod.Type == "xsd_config":
+			needsXsdc = true
+		case mod.Type == "java_library" || mod.Type == "android_app" || mod.Type == "android_library":
+			srcs := mod.GetStringList("srcs")
+			for _, s := range srcs {
+				if strings.HasSuffix(s, ".java") || strings.HasSuffix(s, ".kt") {
+					needsJava = true
+					break
+				}
+			}
+		case strings.HasPrefix(mod.Type, "rust_"):
+			needsRust = true
+		}
+	}
+
+	if needsC {
+		if err := lookTool(opts.ClangPath); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: C compiler %q not found in environment: %v\n", opts.ClangPath, err)
+			os.Exit(1)
+		}
+	}
+	if needsCxx {
+		if err := lookTool(opts.ClangCxxPath); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: C++ compiler %q not found in environment: %v\n", opts.ClangCxxPath, err)
+			os.Exit(1)
+		}
+	}
+	if needsAr {
+		if err := lookTool(opts.ArPath); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: archiver %q not found in environment: %v\n", opts.ArPath, err)
+			os.Exit(1)
+		}
+	}
+	if needsAidl {
+		if err := lookTool(opts.AidlPath); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: aidl tool %q not found in environment: %v\n", opts.AidlPath, err)
+			os.Exit(1)
+		}
+	}
+	if needsHidl {
+		if err := lookTool(opts.HidlGenPath); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: hidl-gen tool %q not found in environment: %v\n", opts.HidlGenPath, err)
+			os.Exit(1)
+		}
+	}
+	if needsXsdc {
+		if err := lookTool(opts.XsdcPath); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: xsdc tool %q not found in environment: %v\n", opts.XsdcPath, err)
+			os.Exit(1)
+		}
+	}
+	if needsJava {
+		if err := lookTool("javac"); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: Java compiler \"javac\" not found in environment: %v\n", err)
+			os.Exit(1)
+		}
+		if err := lookTool("jar"); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: Java archiver \"jar\" not found in environment: %v\n", err)
+			os.Exit(1)
+		}
+	}
+	if needsRust {
+		if err := lookTool("rustc"); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: Rust compiler \"rustc\" not found in environment: %v\n", err)
+			os.Exit(1)
+		}
 	}
 }

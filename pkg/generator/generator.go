@@ -2099,10 +2099,6 @@ func (g *Generator) plainCompilerUsesDefaultTarget() bool {
 	if strings.Contains(cc, "-linux-android") || strings.Contains(cc, triple) {
 		return false
 	}
-	// android-clang wrappers from newer NDK layouts
-	if strings.HasPrefix(cc, "android") && strings.HasSuffix(cc, "-clang") {
-		return false
-	}
 	return true
 }
 

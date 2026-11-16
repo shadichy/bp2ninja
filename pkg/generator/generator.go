@@ -728,12 +728,12 @@ func (g *Generator) Generate(modules []*eval.EvaluatedModule) error {
 		}
 
 		isTest := isTestModule(mod)
-		if isTest && !g.opts.EnableTests {
+		if isTest && !g.opts.EnableTests && !targetSet[mod.Name] {
 			continue
 		}
 
 		savedNw := g.nw
-		if isTest && g.testNw != nil {
+		if isTest && g.opts.EnableTests && g.testNw != nil {
 			g.nw = g.testNw
 		}
 

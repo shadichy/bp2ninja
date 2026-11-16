@@ -2261,6 +2261,14 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 		ldDirs = append(ldDirs, "-L"+g.libDir())
 	}
 
+	if !g.isHostModule(mod) && g.prefixMode() {
+		for _, apexLib := range []string{"/apex/lib64", "/apex/lib"} {
+			if fi, err := os.Stat(apexLib); err == nil && fi.IsDir() {
+				ldDirs = append(ldDirs, "-L"+apexLib)
+			}
+		}
+	}
+
 	var sysrootFlags []string
 	if !g.isHostModule(mod) && g.opts.SysrootDir != "" {
 		for _, sub := range []string{archLibSub(g.opts.TargetArch), "lib64", "lib"} {

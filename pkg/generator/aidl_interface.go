@@ -284,6 +284,10 @@ func (g *Generator) generateAidlInterface(mod *eval.EvaluatedModule) ([]string, 
 			return nil, err
 		}
 
+		for _, k := range []string{cppModName, "lib" + cppModName, mod.Name, "lib" + mod.Name} {
+			g.aidlHeaders[k] = append(g.aidlHeaders[k], genCpps...)
+		}
+
 		// Compile generated C++
 		includes := dedup(append(g.resolveIncludeDirs(mod, true), "-I"+hdrDir, "-I"+genDir))
 		compileVars := map[string]string{
@@ -371,6 +375,10 @@ func (g *Generator) generateAidlInterface(mod *eval.EvaluatedModule) ([]string, 
 			Variables: vars,
 		}); err != nil {
 			return nil, err
+		}
+
+		for _, k := range []string{ndkModName, "lib" + ndkModName, mod.Name, "lib" + mod.Name} {
+			g.aidlHeaders[k] = append(g.aidlHeaders[k], genCpps...)
 		}
 
 		// Compile generated NDK C++
@@ -615,6 +623,9 @@ func (g *Generator) generateAidlInterface(mod *eval.EvaluatedModule) ([]string, 
 				Rule:    "phony",
 				Inputs:  vCppTargets,
 			})
+			for _, k := range []string{vCpp, "lib" + vCpp} {
+				g.aidlHeaders[k] = append(g.aidlHeaders[k], g.aidlHeaders[mod.Name]...)
+			}
 			allTargets = append(allTargets, vCppTargets...)
 		}
 		if len(ndkTargets) > 0 {
@@ -640,6 +651,9 @@ func (g *Generator) generateAidlInterface(mod *eval.EvaluatedModule) ([]string, 
 				Rule:    "phony",
 				Inputs:  vNdkTargets,
 			})
+			for _, k := range []string{vNdk, "lib" + vNdk} {
+				g.aidlHeaders[k] = append(g.aidlHeaders[k], g.aidlHeaders[mod.Name+"-ndk"]...)
+			}
 			allTargets = append(allTargets, vNdkTargets...)
 		}
 		if len(javaTargets) > 0 {

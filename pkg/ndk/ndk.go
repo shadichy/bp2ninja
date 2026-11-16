@@ -67,7 +67,17 @@ func DiscoverAll() []NDKInfo {
 		}
 	}
 
-	// 1. Environment variables
+	// 1. Look in PATH for ndk-build (prioritize system PATH over hardcoded /opt/* or SDK paths)
+	if ndkBuildPath, err := exec.LookPath("ndk-build"); err == nil {
+		realPath, err := filepath.EvalSymlinks(ndkBuildPath)
+		if err == nil {
+			addCandidate(filepath.Dir(realPath), "path:ndk-build")
+		} else {
+			addCandidate(filepath.Dir(ndkBuildPath), "path:ndk-build")
+		}
+	}
+
+	// 2. Environment variables
 	envVars := []string{
 		"ANDROID_NDK",
 		"ANDROID_NDK_HOME",
@@ -81,7 +91,7 @@ func DiscoverAll() []NDKInfo {
 		}
 	}
 
-	// 2. Distro packages (Arch Linux, Debian/Ubuntu, generic Linux)
+	// 3. Distro packages (Arch Linux, Debian/Ubuntu, generic Linux)
 	distroPaths := []struct {
 		path   string
 		source string
@@ -136,16 +146,6 @@ func DiscoverAll() []NDKInfo {
 					addCandidate(filepath.Join(ndkDir, e.Name()), fmt.Sprintf("studio:%s/ndk/%s", sdk, e.Name()))
 				}
 			}
-		}
-	}
-
-	// 4. Look in PATH for ndk-build
-	if ndkBuildPath, err := exec.LookPath("ndk-build"); err == nil {
-		realPath, err := filepath.EvalSymlinks(ndkBuildPath)
-		if err == nil {
-			addCandidate(filepath.Dir(realPath), "path:ndk-build")
-		} else {
-			addCandidate(filepath.Dir(ndkBuildPath), "path:ndk-build")
 		}
 	}
 

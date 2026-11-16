@@ -3,6 +3,7 @@ package generator
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -1133,8 +1134,14 @@ func (g *Generator) emitHeader() error {
 	g.nw.Variable("ar", arPath)
 	g.nw.Variable("ld", ldPath)
 	stripPath := g.opts.StripPath
-	if stripPath == "" {
-		stripPath = "llvm-strip"
+	if stripPath == "" || stripPath == "llvm-strip" {
+		if p, err := exec.LookPath("llvm-strip"); err == nil && p != "" {
+			stripPath = p
+		} else if p, err := exec.LookPath("strip"); err == nil && p != "" {
+			stripPath = p
+		} else {
+			stripPath = "llvm-strip"
+		}
 	}
 	if g.opts.NDKDir != "" && strings.HasPrefix(stripPath, g.opts.NDKDir) {
 		stripPath = "$ndk" + strings.TrimPrefix(stripPath, g.opts.NDKDir)
@@ -1142,11 +1149,15 @@ func (g *Generator) emitHeader() error {
 	g.nw.Variable("strip", stripPath)
 
 	objcopyPath := "llvm-objcopy"
-	if g.opts.ClangCxxPath != "" {
+	if p, err := exec.LookPath("llvm-objcopy"); err == nil && p != "" {
+		objcopyPath = p
+	} else if g.opts.ClangCxxPath != "" {
 		cand := filepath.Join(filepath.Dir(g.opts.ClangCxxPath), "llvm-objcopy")
 		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
 			objcopyPath = cand
 		}
+	} else if p, err := exec.LookPath("objcopy"); err == nil && p != "" {
+		objcopyPath = p
 	}
 	if g.opts.NDKDir != "" {
 		ndkObjcopy := filepath.Join(g.opts.NDKDir, "toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy")
@@ -1156,10 +1167,24 @@ func (g *Generator) emitHeader() error {
 	}
 	g.nw.Variable("objcopy", objcopyPath)
 
-	g.nw.Variable("aapt2", g.opts.Aapt2Path)
+	aapt2Path := g.opts.Aapt2Path
+	if aapt2Path == "" || aapt2Path == "aapt2" {
+		if p, err := exec.LookPath("aapt2"); err == nil && p != "" {
+			aapt2Path = p
+		} else if prebuilt := g.findPrebuiltHostTool("aapt2"); prebuilt != "" {
+			aapt2Path = prebuilt
+		}
+	}
+	if aapt2Path == "" {
+		aapt2Path = "aapt2"
+	}
+	g.nw.Variable("aapt2", aapt2Path)
+
 	kotlincPath := g.opts.KotlincPath
 	if kotlincPath == "" || kotlincPath == "kotlinc" {
-		if g.opts.TopDir != "" {
+		if p, err := exec.LookPath("kotlinc"); err == nil && p != "" {
+			kotlincPath = p
+		} else if g.opts.TopDir != "" {
 			cand := filepath.Join(g.opts.TopDir, "external", "kotlinc", "bin", "kotlinc")
 			if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
 				kotlincPath = cand
@@ -1175,11 +1200,36 @@ func (g *Generator) emitHeader() error {
 		kotlincPath = "kotlinc"
 	}
 	g.nw.Variable("kotlinc", kotlincPath)
-	g.nw.Variable("javac", g.opts.JavacPath)
-	g.nw.Variable("jar", g.opts.JarPath)
+
+	javacPath := g.opts.JavacPath
+	if javacPath == "" || javacPath == "javac" {
+		if p, err := exec.LookPath("javac"); err == nil && p != "" {
+			javacPath = p
+		}
+	}
+	if javacPath == "" {
+		javacPath = "javac"
+	}
+	g.nw.Variable("javac", javacPath)
+
+	jarPath := g.opts.JarPath
+	if jarPath == "" || jarPath == "jar" {
+		if p, err := exec.LookPath("jar"); err == nil && p != "" {
+			jarPath = p
+		}
+	}
+	if jarPath == "" {
+		jarPath = "jar"
+	}
+	g.nw.Variable("jar", jarPath)
+
 	turbinePath := g.opts.TurbinePath
-	if turbinePath == "" {
-		turbinePath = g.findPrebuiltHostTool("turbine")
+	if turbinePath == "" || turbinePath == "turbine" {
+		if p, err := exec.LookPath("turbine"); err == nil && p != "" {
+			turbinePath = p
+		} else if prebuilt := g.findPrebuiltHostTool("turbine"); prebuilt != "" {
+			turbinePath = prebuilt
+		}
 	}
 	if turbinePath == "" {
 		turbinePath = "turbine"
@@ -1521,9 +1571,15 @@ func (g *Generator) emitStandardRules() error {
 	}
 
 	// Protoc: emit C++ from .proto. Recipe build env pins /tmp/pbc/protoc321
-	// via $PROTOC (ABI-matched to the fleet runtime); fall back to authentic prebuilt or system protoc.
+	// via $PROTOC (ABI-matched to the fleet runtime); fall back to PATH protoc or authentic prebuilt.
 	protocCmd := "$${PROTOC:-protoc}"
-	if g.opts.TopDir != "" {
+	if envProtoc := os.Getenv("PROTOC"); envProtoc != "" {
+		protocCmd = envProtoc
+	} else if _, err := exec.LookPath("aprotoc"); err == nil {
+		protocCmd = "$${PROTOC:-aprotoc}"
+	} else if _, err := exec.LookPath("protoc"); err == nil {
+		protocCmd = "$${PROTOC:-protoc}"
+	} else if g.opts.TopDir != "" {
 		aprotocCand := filepath.Join(g.opts.TopDir, "prebuilts/external/protobuf/host/bin/aprotoc")
 		if fi, err := os.Stat(aprotocCand); err == nil && !fi.IsDir() {
 			protocCmd = fmt.Sprintf("$${PROTOC:-%s}", aprotocCand)
@@ -1572,7 +1628,11 @@ func (g *Generator) emitStandardRules() error {
 
 	// Sysprop C++ codegen (platform sysprop tool: sysprop_cpp or sysprop-cli)
 	syspropCppCmd := "$${SYSPROP_CPP:-sysprop_cpp}"
-	if hostSyspropCpp := g.findPrebuiltHostTool("sysprop_cpp"); hostSyspropCpp != "" {
+	if p, err := exec.LookPath("sysprop_cpp"); err == nil && p != "" {
+		syspropCppCmd = p
+	} else if p, err := exec.LookPath("sysprop-cli"); err == nil && p != "" {
+		syspropCppCmd = p
+	} else if hostSyspropCpp := g.findPrebuiltHostTool("sysprop_cpp"); hostSyspropCpp != "" {
 		syspropCppCmd = hostSyspropCpp
 	}
 	syspropCommand := "set -- $out; outdir=$$(dirname $$1) && mkdir -p $$outdir && " +
@@ -2235,6 +2295,10 @@ func (g *Generator) isHostModule(mod *eval.EvaluatedModule) bool {
 }
 
 func (g *Generator) findPrebuiltHostTool(name string) string {
+	// 1. First find command from PATH
+	if p, err := exec.LookPath(name); err == nil && p != "" {
+		return p
+	}
 	if g.opts.TopDir == "" {
 		return ""
 	}
@@ -2262,7 +2326,12 @@ func (g *Generator) findPrebuiltHostTool(name string) string {
 
 // resolveTool locates the executable or output path for a named tool/module.
 func (g *Generator) resolveTool(name string) string {
-	// 1. Check authentic prebuilt shadows (prebuilts/host/*/bin/<name> or prebuilts/build-tools/*/bin/<name>)
+	// 1. First find command from PATH
+	if p, err := exec.LookPath(name); err == nil && p != "" {
+		return p
+	}
+
+	// 2. Check authentic prebuilt shadows (prebuilts/host/*/bin/<name> or prebuilts/build-tools/*/bin/<name>)
 	if prebuilt := g.findPrebuiltHostTool(name); prebuilt != "" {
 		return prebuilt
 	}

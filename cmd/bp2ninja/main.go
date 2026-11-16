@@ -637,6 +637,10 @@ func main() {
 	var avbtoolPath string
 	var lpmakePath string
 	var compatConfigPath string
+	var aapt2Path string
+	var javacPath string
+	var jarPath string
+	var turbinePath string
 	flag.StringVar(&aidlPath, "aidl", "aidl", "Path to aidl executable (or via $AIDL)")
 	flag.StringVar(&metalavaPath, "metalava", "metalava", "Path to metalava executable (or via $METALAVA)")
 	flag.StringVar(&hidlGenPath, "hidl-gen", "hidl-gen", "Path to hidl-gen executable (or via $HIDL_GEN)")
@@ -647,6 +651,10 @@ func main() {
 	flag.StringVar(&avbtoolPath, "avbtool", "avbtool", "Path to avbtool executable (or via $AVBTOOL)")
 	flag.StringVar(&lpmakePath, "lpmake", "lpmake", "Path to lpmake executable (or via $LPMAKE)")
 	flag.StringVar(&compatConfigPath, "compat-config", "process-compat-config", "Path to process-compat-config executable (or via $PROCESS_COMPAT_CONFIG)")
+	flag.StringVar(&aapt2Path, "aapt2", "aapt2", "Path to aapt2 executable (or via $AAPT2)")
+	flag.StringVar(&javacPath, "javac", "javac", "Path to javac executable (or via $JAVAC)")
+	flag.StringVar(&jarPath, "jar", "jar", "Path to jar executable (or via $JAR)")
+	flag.StringVar(&turbinePath, "turbine", "turbine", "Path to turbine executable (or via $TURBINE)")
 
 	// 6. Siso Execution Options (bp2siso)
 	flag.BoolVar(&siso, "siso", sisoDefault, "Emit Siso-specific ninja bindings and companion siso.star config (default: on when invoked as bp2siso)")
@@ -691,31 +699,18 @@ func main() {
 		return
 	}
 
-	var (
-		ccPassed   bool
-		cxxPassed  bool
-		ldPassed   bool
-		ndkPassed  bool
-		archPassed bool
-	)
+	passedFlags := make(map[string]bool)
 	flag.Visit(func(f *flag.Flag) {
-		switch f.Name {
-		case "cc":
-			ccPassed = true
-		case "cxx":
-			cxxPassed = true
-		case "ld":
-			ldPassed = true
-		case "ndk":
-			ndkPassed = true
-		case "enable-ndk":
-			if enableNdk {
-				ndkPassed = true
-			}
-		case "arch":
-			archPassed = true
-		}
+		passedFlags[f.Name] = true
 	})
+	ccPassed := passedFlags["cc"]
+	cxxPassed := passedFlags["cxx"]
+	ldPassed := passedFlags["ld"]
+	ndkPassed := passedFlags["ndk"]
+	if passedFlags["enable-ndk"] && enableNdk {
+		ndkPassed = true
+	}
+	archPassed := passedFlags["arch"]
 
 	if !ndkPassed {
 		if envEnableNdk := os.Getenv("ENABLE_NDK"); envEnableNdk == "1" || strings.ToLower(envEnableNdk) == "true" {
@@ -1211,23 +1206,33 @@ func main() {
 	if !ccPassed {
 		if envCC := os.Getenv("CC"); envCC != "" {
 			clangPath = envCC
+		} else if p, err := exec.LookPath(clangPath); err == nil && p != "" {
+			clangPath = p
 		}
 	}
 	if !cxxPassed {
 		if envCXX := os.Getenv("CXX"); envCXX != "" {
 			clangCxxPath = envCXX
+		} else if p, err := exec.LookPath(clangCxxPath); err == nil && p != "" {
+			clangCxxPath = p
 		}
 	}
 	if !ldPassed {
 		if envLD := os.Getenv("LD"); envLD != "" {
 			ldPath = envLD
+		} else if p, err := exec.LookPath(ldPath); err == nil && p != "" {
+			ldPath = p
+		} else if p, err := exec.LookPath("ld"); err == nil && p != "" {
+			ldPath = p
 		}
 	}
 	arPath := "ar"
 	if envAR := os.Getenv("AR"); envAR != "" {
 		arPath = envAR
-	} else if _, err := exec.LookPath("llvm-ar"); err == nil {
-		arPath = "llvm-ar"
+	} else if p, err := exec.LookPath("llvm-ar"); err == nil && p != "" {
+		arPath = p
+	} else if p, err := exec.LookPath("ar"); err == nil && p != "" {
+		arPath = p
 	}
 
 	targetTriple := ndk.ArchitectureToTriple(arch)
@@ -1267,70 +1272,25 @@ func main() {
 	opts.ClangCxxPath = clangCxxPath
 	opts.ArPath = arPath
 	opts.LdPath = ldPath
-	if envHidl := os.Getenv("HIDL_GEN"); envHidl != "" && hidlGenPath == "hidl-gen" {
-		hidlGenPath = envHidl
-	} else if hidlGenPath == "hidl-gen" {
-		for _, cand := range []string{
-			filepath.Join(topDir, "prebuilts/build-tools/linux-x86/bin/hidl-gen"),
-			"/opt/android/system/tools/hidl/bin/hidl-gen",
-		} {
-			if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
-				hidlGenPath = cand
-				break
-			}
-		}
-	}
-	opts.HidlGenPath = hidlGenPath
+	opts.HidlGenPath = resolveCommandTool(passedFlags["hidl-gen"], hidlGenPath, "HIDL_GEN", "hidl-gen",
+		filepath.Join(topDir, "prebuilts/build-tools/linux-x86/bin/hidl-gen"),
+		"/opt/android/system/tools/hidl/bin/hidl-gen",
+	)
 
-	if envXsdc := os.Getenv("XSDC"); envXsdc != "" && xsdcPath == "xsdc" {
-		xsdcPath = envXsdc
-	} else if xsdcPath == "xsdc" {
-		for _, cand := range []string{
-			filepath.Join(topDir, "prebuilts/host/xsdc/bin/xsdc"),
-			"/opt/xsdc/bin/xsdc",
-		} {
-			if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
-				xsdcPath = cand
-				break
-			}
-		}
-	}
-	opts.XsdcPath = xsdcPath
+	opts.XsdcPath = resolveCommandTool(passedFlags["xsdc"], xsdcPath, "XSDC", "xsdc",
+		filepath.Join(topDir, "prebuilts/host/xsdc/bin/xsdc"),
+		"/opt/xsdc/bin/xsdc",
+	)
 
-	if envConv := os.Getenv("CONV_LINKER_CONFIG"); envConv != "" && convLinkerConfigPath == "conv_linker_config" {
-		convLinkerConfigPath = envConv
-	} else if convLinkerConfigPath == "conv_linker_config" {
-		cand := filepath.Join(topDir, "out/host/linux-x86/bin/conv_linker_config")
-		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
-			convLinkerConfigPath = cand
-		}
-	}
-	opts.ConvLinkerConfigPath = convLinkerConfigPath
+	opts.ConvLinkerConfigPath = resolveCommandTool(passedFlags["conv-linker-config"], convLinkerConfigPath, "CONV_LINKER_CONFIG", "conv_linker_config",
+		filepath.Join(topDir, "out/host/linux-x86/bin/conv_linker_config"),
+	)
 
-	if envXml := os.Getenv("XMLLINT"); envXml != "" && xmllintPath == "xmllint" {
-		xmllintPath = envXml
-	}
-	opts.XmllintPath = xmllintPath
-
-	if envMkboot := os.Getenv("MKBOOTIMG"); envMkboot != "" && mkbootimgPath == "mkbootimg" {
-		mkbootimgPath = envMkboot
-	}
-	opts.MkbootimgPath = mkbootimgPath
-
-	if envAvb := os.Getenv("AVBTOOL"); envAvb != "" && avbtoolPath == "avbtool" {
-		avbtoolPath = envAvb
-	}
-	opts.AvbtoolPath = avbtoolPath
-
-	if envLp := os.Getenv("LPMAKE"); envLp != "" && lpmakePath == "lpmake" {
-		lpmakePath = envLp
-	}
-	opts.LpmakePath = lpmakePath
-
-	if envCompat := os.Getenv("PROCESS_COMPAT_CONFIG"); envCompat != "" && compatConfigPath == "process-compat-config" {
-		compatConfigPath = envCompat
-	}
-	opts.CompatConfigPath = compatConfigPath
+	opts.XmllintPath = resolveCommandTool(passedFlags["xmllint"], xmllintPath, "XMLLINT", "xmllint")
+	opts.MkbootimgPath = resolveCommandTool(passedFlags["mkbootimg"], mkbootimgPath, "MKBOOTIMG", "mkbootimg")
+	opts.AvbtoolPath = resolveCommandTool(passedFlags["avbtool"], avbtoolPath, "AVBTOOL", "avbtool")
+	opts.LpmakePath = resolveCommandTool(passedFlags["lpmake"], lpmakePath, "LPMAKE", "lpmake")
+	opts.CompatConfigPath = resolveCommandTool(passedFlags["compat-config"], compatConfigPath, "PROCESS_COMPAT_CONFIG", "process-compat-config")
 
 	if envEnc := os.Getenv("JAVA_ENCODING"); envEnc != "" && javaEncoding == "UTF-8" {
 		javaEncoding = envEnc
@@ -1385,28 +1345,18 @@ func main() {
 	}
 	opts.ExtraJavacflags = extraJavacflags
 
-	if envCargo := os.Getenv("CARGO"); envCargo != "" && cargoPath == "cargo" {
-		cargoPath = envCargo
-	}
 	opts.Cargo = cargo
-	opts.CargoPath = cargoPath
+	opts.CargoPath = resolveCommandTool(passedFlags["cargo-path"], cargoPath, "CARGO", "cargo")
 	opts.CargoOutDir = cargoOutDir
 	opts.CargoOffline = cargoOffline
 
-	if envBindgen := os.Getenv("BINDGEN"); envBindgen != "" && bindgenPath == "bindgen" {
-		bindgenPath = envBindgen
-	}
-	opts.BindgenPath = bindgenPath
-
-	if envAidl := os.Getenv("AIDL"); envAidl != "" && aidlPath == "aidl" {
-		aidlPath = envAidl
-	}
-	opts.AidlPath = aidlPath
-
-	if envMetalava := os.Getenv("METALAVA"); envMetalava != "" && metalavaPath == "metalava" {
-		metalavaPath = envMetalava
-	}
-	opts.MetalavaPath = metalavaPath
+	opts.BindgenPath = resolveCommandTool(passedFlags["bindgen-path"], bindgenPath, "BINDGEN", "bindgen")
+	opts.AidlPath = resolveCommandTool(passedFlags["aidl"], aidlPath, "AIDL", "aidl")
+	opts.MetalavaPath = resolveCommandTool(passedFlags["metalava"], metalavaPath, "METALAVA", "metalava")
+	opts.Aapt2Path = resolveCommandTool(passedFlags["aapt2"], aapt2Path, "AAPT2", "aapt2")
+	opts.JavacPath = resolveCommandTool(passedFlags["javac"], javacPath, "JAVAC", "javac")
+	opts.JarPath = resolveCommandTool(passedFlags["jar"], jarPath, "JAR", "jar")
+	opts.TurbinePath = resolveCommandTool(passedFlags["turbine"], turbinePath, "TURBINE", "turbine")
 
 	opts.SkipAbiLevel = skipAbiLevel
 	opts.DisableSkipAbis = disableSkipAbis
@@ -1590,6 +1540,32 @@ func main() {
 	}
 }
 
+func resolveCommandTool(explicitPassed bool, explicitVal string, envName string, defaultTool string, inTreeFallbacks ...string) string {
+	if explicitPassed && explicitVal != "" {
+		return explicitVal
+	}
+	if envName != "" {
+		if envVal := os.Getenv(envName); envVal != "" {
+			return envVal
+		}
+	}
+	if p, err := exec.LookPath(defaultTool); err == nil && p != "" {
+		return p
+	}
+	for _, cand := range inTreeFallbacks {
+		if cand == "" {
+			continue
+		}
+		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+			return cand
+		}
+	}
+	if explicitVal != "" {
+		return explicitVal
+	}
+	return defaultTool
+}
+
 func lookTool(t string) error {
 	fields := strings.Fields(t)
 	if len(fields) == 0 {
@@ -1718,12 +1694,12 @@ func validateEnvironmentTools(
 		}
 	}
 	if needsJava {
-		if err := lookTool("javac"); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: Java compiler \"javac\" not found in environment: %v\n", err)
+		if err := lookTool(opts.JavacPath); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: Java compiler %q not found in environment: %v\n", opts.JavacPath, err)
 			os.Exit(1)
 		}
-		if err := lookTool("jar"); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: Java archiver \"jar\" not found in environment: %v\n", err)
+		if err := lookTool(opts.JarPath); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: Java archiver %q not found in environment: %v\n", opts.JarPath, err)
 			os.Exit(1)
 		}
 	}

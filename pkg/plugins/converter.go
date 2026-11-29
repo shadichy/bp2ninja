@@ -70,6 +70,36 @@ func FindBp2ninjaDir(customDir string) (string, error) {
 }
 
 // AnalyzeGoSources scans targetPath (.go file or directory) and extracts registered module types and rules.
+// shellCommandUsable reports whether an extracted Command literal is a
+// self-contained shell command. Soong plugins often build their Command with
+// string concatenation across several lines (e.g. "rm -f ${out} && {" plus the
+// body), so the literal captured from the AST/register call is only a fragment.
+// Such a fragment must never reach a ninja rule: it produces a syntax error at
+// build time instead of a usable edge.
+func shellCommandUsable(cmd string) bool {
+	if strings.TrimSpace(cmd) == "" {
+		return false
+	}
+	// Fragments end mid-construct.
+	for _, suffix := range []string{"{", "&&", "||", "|", ";", "\\", "("} {
+		if strings.HasSuffix(strings.TrimSpace(cmd), suffix) {
+			return false
+		}
+	}
+	// Brace and parenthesis groups have to be closed.
+	if strings.Count(cmd, "{") != strings.Count(cmd, "}") {
+		return false
+	}
+	if strings.Count(cmd, "(") > strings.Count(cmd, ")") {
+		return false
+	}
+	// Unbalanced quoting means the literal was cut in half.
+	if strings.Count(cmd, `"`)%2 != 0 || strings.Count(cmd, "'")%2 != 0 {
+		return false
+	}
+	return true
+}
+
 func AnalyzeGoSources(targetPath string) (*PluginInfo, error) {
 	fi, err := os.Stat(targetPath)
 	if err != nil {
@@ -143,6 +173,13 @@ func AnalyzeGoSources(targetPath string) (*PluginInfo, error) {
 				for k, v := range info.Variables {
 					cmd = strings.ReplaceAll(cmd, fmt.Sprintf("${%s}", k), v)
 					cmd = strings.ReplaceAll(cmd, fmt.Sprintf("$%s", k), v)
+				}
+				if !shellCommandUsable(cmd) {
+					// Keep the module type registered, but let the safe default
+					// command stand in: the in-tree rule was assembled at runtime
+					// and cannot be recovered from the source literal.
+					fmt.Printf("[!] %s: rule %q is not a self-contained shell command, using the default stub\n", filepath.Base(targetPath), rname)
+					continue
 				}
 				info.Rules[rname] = cmd
 			}

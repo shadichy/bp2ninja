@@ -3,56 +3,58 @@ package generator
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
-// CargoOrigins holds where external Rust crates are fetched from. The values
-// come from an external config file so no origin is hardcoded in the generator:
+// CargoOrigins describes where external Rust crates come from. Values are
+// templates read from external config files, so no origin is hardcoded:
 //
-//	/etc/bp2ninja/bp2cargo.toml          (system)
-//	~/.config/bp2ninja/bp2cargo.toml     (user, wins)
+//	/etc/bp2ninja/bp2cargo.toml                                             (system)
+//	$XDG_CONFIG_HOME/bp2ninja/bp2cargo.toml, ~/.config/bp2ninja/bp2cargo.toml (user, wins)
 //
-// Format (flat, one key per line, optional section headers):
+// Templates expand $name (crate name) and $path (Soong label path without its
+// leading '/'). A gitiles-style origin may pin a branch search order after
+// '#branch=':
 //
 //	[origins]
-//	crates_io      = "*"                                     # version constraint
-//	googlesource   = "https://android.googlesource.com/platform"
-//	git            = "https://github.com/"
+//	crates_io    = '$name'
+//	googlesource = 'https://android.googlesource.com/platform/$path#branch=main-kernel,main,android17-release,master-kernel,master'
+//	github       = 'https://github.com/$path'
 type CargoOrigins struct {
-	CratesIOVersion string
-	GoogleSource    string
-	Git             string
+	CratesIO     string
+	GoogleSource string
+	GitHub       string
+	Git          string
+	// BranchOrder is the branch search order taken from any "#branch=..." part.
+	BranchOrder []string
 }
 
-// DefaultCargoOrigins is used when no config file is present.
+// DefaultCargoOrigins applies when no config file is present.
 func DefaultCargoOrigins() CargoOrigins {
 	return CargoOrigins{
-		CratesIOVersion: "*",
-		GoogleSource:    "https://android.googlesource.com/platform",
-		Git:             "https://github.com/",
+		CratesIO:    "$name",
+		BranchOrder: []string{"main", "master"},
 	}
 }
 
-// LoadCargoOrigins reads the external config, falling back to the defaults for
-// any key the file does not set.
+// LoadCargoOrigins reads the config files in path order; later files win.
 func LoadCargoOrigins() CargoOrigins {
 	o := DefaultCargoOrigins()
 	for _, p := range cargoConfigPaths() {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			continue
+		if data, err := os.ReadFile(p); err == nil {
+			parseCargoOrigins(string(data), &o)
 		}
-		parseCargoOrigins(string(data), &o)
 	}
 	return o
 }
 
 func cargoConfigPaths() []string {
 	paths := []string{"/etc/bp2ninja/bp2cargo.toml"}
-	if home, err := os.UserHomeDir(); err == nil {
-		paths = append(paths, filepath.Join(home, ".config", "bp2ninja", "bp2cargo.toml"))
-	}
 	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
 		paths = append(paths, filepath.Join(xdg, "bp2ninja", "bp2cargo.toml"))
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		paths = append(paths, filepath.Join(home, ".config", "bp2ninja", "bp2cargo.toml"))
 	}
 	return paths
 }
@@ -63,15 +65,39 @@ func parseCargoOrigins(text string, o *CargoOrigins) {
 		if !ok {
 			continue
 		}
+		if i := strings.Index(value, "#branch="); i >= 0 {
+			if branches := splitCommaList(value[i+len("#branch="):]); len(branches) > 0 {
+				o.BranchOrder = branches
+			}
+			value = value[:i]
+		}
 		switch key {
 		case "crates_io", "cratesio":
-			o.CratesIOVersion = value
-		case "googlesource":
+			o.CratesIO = value
+		case "googlesource", "gitiles":
 			o.GoogleSource = value
+		case "github":
+			o.GitHub = value
 		case "git":
 			o.Git = value
 		}
 	}
+}
+
+// expandCargoTemplate substitutes $name and $path in an origin template.
+func expandCargoTemplate(tmpl, name, path string) string {
+	out := strings.ReplaceAll(tmpl, "$name", name)
+	return strings.ReplaceAll(out, "$path", path)
+}
+
+func splitCommaList(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if p := trimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func splitLines(s string) []string {
@@ -94,21 +120,17 @@ func splitKeyValue(line string) (key, value string, ok bool) {
 	if line == "" || line[0] == '#' || line[0] == '[' {
 		return "", "", false
 	}
-	eq := -1
-	for i := 0; i < len(line); i++ {
-		if line[i] == '=' {
-			eq = i
-			break
-		}
-	}
+	eq := strings.IndexByte(line, '=')
 	if eq < 0 {
 		return "", "", false
 	}
 	key = trimSpace(line[:eq])
 	value = trimSpace(line[eq+1:])
-	value = trimQuote(value)
-	if hash := indexUnquotedHash(value); hash >= 0 {
-		value = trimSpace(value[:hash])
+	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+		value = value[1 : len(value)-1]
+	}
+	if i := indexUnquotedHash(value); i >= 0 && !strings.HasPrefix(value[i:], "#branch=") {
+		value = trimSpace(value[:i])
 	}
 	return key, value, key != "" && value != ""
 }
@@ -123,13 +145,6 @@ func trimSpace(s string) string {
 			break
 		}
 		s = s[:len(s)-1]
-	}
-	return s
-}
-
-func trimQuote(s string) string {
-	if len(s) >= 2 && (s[0] == '"' || s[0] == '\'') && s[len(s)-1] == s[0] {
-		return s[1 : len(s)-1]
 	}
 	return s
 }

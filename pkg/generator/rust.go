@@ -163,19 +163,17 @@ func (g *Generator) generateRustModule(mod *eval.EvaluatedModule) ([]string, err
 		manifest.WriteString("[dependencies]\n")
 		for _, dep := range dedup(rustlibs) {
 			// Absolute Soong labels ("//external/rust/...:libicu_casemap") are
-			// not built in this tree, so they resolve as published crates.
+			// not built in this tree, so they resolve through the configured
+			// origins (crates.io, then github, then gitiles).
 			if strings.HasPrefix(dep, "//") {
-				crate := cargoCrateFromLabel(dep)
-				if crate == "" {
-					continue
+				path, name := splitSoongRustLabel(dep)
+				if name != "" {
+					line, err := cargoDependencyLine(origins, path, name)
+					if err != nil {
+						return nil, err
+					}
+					manifest.WriteString(line + "\n")
 				}
-				if url := cargoURLForLabel(dep, origins); url != "" {
-					manifest.WriteString(fmt.Sprintf("%s = { git = %q }\n", crate, url))
-					continue
-				}
-				// Priority is crates.io; googlesource/git origins are only used
-				// when the label names one explicitly.
-				manifest.WriteString(fmt.Sprintf("%s = { version = %q }\n", crate, origins.CratesIOVersion))
 				continue
 			}
 			depCrate := strings.TrimPrefix(dep, "lib")
@@ -343,42 +341,4 @@ func sanitiseCargoKey(name string) string {
 		return "dep"
 	}
 	return out
-}
-
-// cargoCrateFromLabel maps a Soong label to a crate name: the module part after
-// ':'. Without a module part, the last path element is used.
-func cargoCrateFromLabel(label string) string {
-	name := label
-	if i := strings.LastIndex(name, ":"); i >= 0 {
-		name = name[i+1:]
-	}
-	name = strings.TrimPrefix(name, "lib")
-	name = strings.ReplaceAll(name, "-", "_")
-	return sanitiseCargoKey(name)
-}
-
-// cargoURLForLabel returns the origin URL only when the label itself names one
-// (a configured origin prefix plus the remainder of the label); otherwise the
-// caller falls back to crates.io.
-func cargoURLForLabel(label string, origins CargoOrigins) string {
-	if strings.Contains(label, "http://") || strings.Contains(label, "https://") {
-		return label
-	}
-	const rustCratesPrefix = "//external/rust/"
-	if !strings.HasPrefix(label, rustCratesPrefix) {
-		return ""
-	}
-	rest := strings.TrimPrefix(label, rustCratesPrefix)
-	if i := strings.LastIndex(rest, ":"); i >= 0 {
-		rest = rest[:i]
-	}
-	// crates.io is preferred (see the caller). The googlesource monorepo is only
-	// used when the operator disables crates.io in the external config.
-	if origins.CratesIOVersion != "none" {
-		return ""
-	}
-	if base := origins.GoogleSource; base != "" {
-		return strings.TrimSuffix(base, "/") + "/external/rust/" + rest
-	}
-	return ""
 }

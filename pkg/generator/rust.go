@@ -119,10 +119,17 @@ func (g *Generator) generateRustModule(mod *eval.EvaluatedModule) ([]string, err
 		return nil, fmt.Errorf("failed to create cargo directory %s: %w", cargoDir, err)
 	}
 
-	// Compute relative path to main source from cargoDir
-	relMainSrc, err := filepath.Rel(cargoDir, mainSrc)
-	if err != nil {
-		relMainSrc = mainSrc
+	// Compute relative path to main source from cargoDir. Both sides are made
+	// absolute first: the manifest dir lives under the output tree while the
+	// crate root is a tree-relative source path, and Rel across mixed forms
+	// silently returns the input unchanged.
+	relMainSrc := mainSrc
+	if absCargo, err := filepath.Abs(cargoDir); err == nil {
+		if absMain, err := filepath.Abs(mainSrc); err == nil {
+			if rel, err := filepath.Rel(absCargo, absMain); err == nil {
+				relMainSrc = rel
+			}
+		}
 	}
 
 	// Synthesize Cargo.toml

@@ -32,7 +32,18 @@ func (g *Generator) generateRustModule(mod *eval.EvaluatedModule) ([]string, err
 
 	srcs := g.ResolveSrcs(mod)
 	mainSrc := ""
+	// Soong names the crate root explicitly; it is authoritative.
+	if crateRoot := mod.GetString("crate_root"); crateRoot != "" {
+		mainSrc = crateRoot
+		if !filepath.IsAbs(crateRoot) && !strings.HasPrefix(crateRoot, "//") &&
+			mod.Dir != "" && mod.Dir != "." {
+			mainSrc = filepath.Clean(filepath.Join(mod.Dir, crateRoot))
+		}
+	}
 	for _, s := range srcs {
+		if mainSrc != "" {
+			break
+		}
 		base := filepath.Base(s)
 		if base == "lib.rs" || base == "main.rs" {
 			mainSrc = s
@@ -45,15 +56,6 @@ func (g *Generator) generateRustModule(mod *eval.EvaluatedModule) ([]string, err
 				mainSrc = s
 				break
 			}
-		}
-	}
-	if mainSrc == "" {
-		// Soong can carry the crate root only through srcs that resolve to
-		// nothing here (select()/filegroup), e.g. bionic's icu4x_bionic whose
-		// only source is libc/bionic/icu4x.rs. Look at what is on disk before
-		// guessing a conventional path that does not exist.
-		if found := findRustCrateRoot(mod.Dir); found != "" {
-			mainSrc = found
 		}
 	}
 	if mainSrc == "" {
@@ -350,48 +352,4 @@ func sanitiseCargoKey(name string) string {
 		return "dep"
 	}
 	return out
-}
-
-// findRustCrateRoot returns the crate root on disk for a module whose srcs do
-// not identify one: a lib.rs/main.rs when present, otherwise the only .rs file
-// in the module directory (or its subdirectories). Returns "" when the choice
-// would be ambiguous, so the caller keeps its conventional fallback.
-func findRustCrateRoot(dir string) string {
-	root := dir
-	if root == "" {
-		root = "."
-	}
-	var candidates []string
-	var preferred string
-	filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		name := d.Name()
-		if d.IsDir() {
-			switch name {
-			case "out", "_build", "target", ".git", "tests", "benches", "examples":
-				if path != root {
-					return filepath.SkipDir
-				}
-			}
-			return nil
-		}
-		if !strings.HasSuffix(name, ".rs") {
-			return nil
-		}
-		if name == "lib.rs" || name == "main.rs" {
-			preferred = path
-			return filepath.SkipAll
-		}
-		candidates = append(candidates, path)
-		return nil
-	})
-	if preferred != "" {
-		return preferred
-	}
-	if len(candidates) == 1 {
-		return candidates[0]
-	}
-	return ""
 }

@@ -162,6 +162,9 @@ func (g *Generator) generateRustModule(mod *eval.EvaluatedModule) ([]string, err
 		for _, dep := range dedup(rustlibs) {
 			depCrate := strings.TrimPrefix(dep, "lib")
 			depCrate = strings.ReplaceAll(depCrate, "-", "_")
+			// Cargo rejects unquoted keys that are not bare identifiers; Blueprint
+			// module names can carry dots or slashes (e.g. icu4x crates).
+			depCrate = sanitiseCargoKey(depCrate)
 			depCargoDir := filepath.Join(g.opts.OutDir, "cargo", dep)
 			if g.opts.CargoOutDir != "" {
 				depCargoDir = filepath.Join(g.opts.CargoOutDir, dep)
@@ -303,4 +306,23 @@ func (g *Generator) generateRustModule(mod *eval.EvaluatedModule) ([]string, err
 	})
 
 	return allOutputs, nil
+}
+
+// sanitiseCargoKey turns a Blueprint module name into a Cargo table key that
+// cargo accepts unquoted.
+func sanitiseCargoKey(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
+			b.WriteRune(r)
+		default:
+			b.WriteRune('_')
+		}
+	}
+	out := b.String()
+	if out == "" {
+		return "dep"
+	}
+	return out
 }

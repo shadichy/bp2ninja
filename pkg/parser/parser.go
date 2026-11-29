@@ -476,35 +476,121 @@ func (p *parser) parseValue() (value Expression) {
 func (p *parser) parseVariable() Expression {
 	var value Expression
 
-	switch text := p.scanner.TokenText(); text {
+	text := p.scanner.TokenText()
+	namePos := p.scanner.Position
+	p.accept(scanner.Ident)
+
+	switch text {
 	case "true", "false":
-		value = &Bool{
-			LiteralPos: p.scanner.Position,
+		return &Bool{
+			LiteralPos: namePos,
 			Value:      text == "true",
 			Token:      text,
 		}
-	default:
-		if p.eval {
-			if assignment, local := p.scope.Get(text); assignment == nil {
-				p.errorf("variable %q is not set", text)
-			} else {
-				if local {
-					assignment.Referenced = true
-				}
-				value = assignment.Value
-			}
-		} else {
-			value = &NotEvaluated{}
-		}
-		value = &Variable{
-			Name:    text,
-			NamePos: p.scanner.Position,
-			Value:   value,
-		}
 	}
 
-	p.accept(scanner.Ident)
-	return value
+	// Soong expresses configuration-dependent properties as calls, e.g.
+	//   cflags: select(release_flag("SOME_FLAG"), {true: [...], default: []}),
+	// so an identifier followed by "(" is a function call, not a variable.
+	if p.tok == '(' {
+		return p.parseCall(text, namePos)
+	}
+
+	if p.eval {
+		if assignment, local := p.scope.Get(text); assignment == nil {
+			p.errorf("variable %q is not set", text)
+		} else {
+			if local {
+				assignment.Referenced = true
+			}
+			value = assignment.Value
+		}
+	} else {
+		value = &NotEvaluated{}
+	}
+	return &Variable{
+		Name:    text,
+		NamePos: namePos,
+		Value:   value,
+	}
+}
+
+// parseCall parses "name(arg, arg, ...)" and reduces it to a plain expression.
+func (p *parser) parseCall(name string, pos scanner.Position) Expression {
+	if !p.accept('(') {
+		return nil
+	}
+
+	var args []Expression
+	for p.tok != ')' {
+		args = append(args, p.parseExpression())
+		if p.tok != ',' {
+			break
+		}
+		p.accept(',')
+	}
+	if !p.accept(')') {
+		return nil
+	}
+	return p.evaluateCall(name, args, pos)
+}
+
+// evaluateCall resolves the Soong configuration functions to the branch this
+// build uses. Release flags and Soong config variables are unset here, so they
+// take their false/default branch; select() then returns the matching value or
+// the map's "default" entry.
+func (p *parser) evaluateCall(name string, args []Expression, pos scanner.Position) Expression {
+	switch name {
+	case "release_flag", "soong_config_bool_variable", "soong_config_string_variable",
+		"product_bool_variable", "product_string_variable", "product_variable":
+		return &Bool{
+			LiteralPos: pos,
+			Value:      false,
+			Token:      "false",
+		}
+	case "select":
+		if len(args) != 2 {
+			p.errorf("select() takes a condition and a map, found %d arguments", len(args))
+			return nil
+		}
+		values, ok := args[1].(*Map)
+		if !ok {
+			p.errorf("select() second argument must be a map")
+			return nil
+		}
+		key := callKey(args[0])
+		for _, prop := range values.Properties {
+			if prop.Name == key {
+				return prop.Value
+			}
+		}
+		for _, prop := range values.Properties {
+			if prop.Name == "default" {
+				return prop.Value
+			}
+		}
+		p.errorf("select() has neither a %q nor a \"default\" branch", key)
+		return nil
+	}
+
+	p.errorf("unsupported function call %q", name)
+	return nil
+}
+
+// callKey renders a select() condition as the map key it would match.
+func callKey(cond Expression) string {
+	switch v := cond.(type) {
+	case *Bool:
+		if v.Value {
+			return "true"
+		}
+		return "false"
+	case *String:
+		return v.Value
+	case *Variable:
+		return v.Name
+	}
+	return "default"
 }
 
 func (p *parser) parseStringValue() *String {

@@ -131,21 +131,21 @@ func DefaultOptions(topDir, outDir string) Options {
 		outDir = "out"
 	}
 	return Options{
-		TopDir:           topDir,
-		OutDir:           outDir,
-		TargetArch:       "arm64",
-		TargetTriple:     "aarch64-linux-android",
-		APILevel:         34,
-		ClangPath:        "clang",
-		ClangCxxPath:     "clang++",
-		ArPath:           "ar",
-		LdPath:           "ld.lld",
-		Aapt2Path:        "aapt2",
-		AndroidJarPath:   "",
-		KotlincPath:      "kotlinc",
-		JavacPath:        "javac",
-		JarPath:          "jar",
-		TurbinePath:      "turbine",
+		TopDir:               topDir,
+		OutDir:               outDir,
+		TargetArch:           "arm64",
+		TargetTriple:         "aarch64-linux-android",
+		APILevel:             34,
+		ClangPath:            "clang",
+		ClangCxxPath:         "clang++",
+		ArPath:               "ar",
+		LdPath:               "ld.lld",
+		Aapt2Path:            "aapt2",
+		AndroidJarPath:       "",
+		KotlincPath:          "kotlinc",
+		JavacPath:            "javac",
+		JarPath:              "jar",
+		TurbinePath:          "turbine",
 		HidlGenPath:          "hidl-gen",
 		XsdcPath:             "xsdc",
 		ConvLinkerConfigPath: "conv_linker_config",
@@ -509,6 +509,100 @@ func isTestModule(mod *eval.EvaluatedModule) bool {
 	return strings.Contains(mod.Type, "test") || strings.Contains(mod.Type, "benchmark") || strings.Contains(mod.Type, "fuzz")
 }
 
+// nativeModuleTypes lists the module types implemented by this generator.
+// A dynamic plugin must not override them: converted Soong plugins only carry
+// synthesized stubs, so letting one shadow a real implementation silently drops
+// the module's actual build edges.
+var nativeModuleTypes = map[string]bool{
+	"aconfig_declarations_group": true,
+	"aidl_interface":             true,
+	"aidl_library":               true,
+	"android_app":                true,
+	"android_app_certificate":    true,
+	"android_app_import":         true,
+	"android_filesystem":         true,
+	"android_library":            true,
+	"android_library_import":     true,
+	"art_cc_binary":              true,
+	"art_cc_test":                true,
+	"art_cc_test_library":        true,
+	"avb_gen_vbmeta_image":       true,
+	"bootimg":                    true,
+	"bpf":                        true,
+	"cached_procedure":           true,
+	"cc_aconfig_library":         true,
+	"cc_benchmark":               true,
+	"cc_binary":                  true,
+	"cc_binary_host":             true,
+	"cc_fuzz":                    true,
+	"cc_library":                 true,
+	"cc_library_headers":         true,
+	"cc_library_shared":          true,
+	"cc_library_static":          true,
+	"cc_object":                  true,
+	"cc_prebuilt_binary":         true,
+	"cc_test":                    true,
+	"cc_test_host":               true,
+	"cc_test_library":            true,
+	"droiddoc":                   true,
+	"droiddoc_host":              true,
+	"droidstubs":                 true,
+	"droidstubs_host":            true,
+	"filesystem":                 true,
+	"genrule":                    true,
+	"gensrcs":                    true,
+	"hidl_gen_headers":           true,
+	"hidl_gen_sources":           true,
+	"hidl_interface":             true,
+	"hidl_java_constants":        true,
+	"hidl_java_library":          true,
+	"install_symlink":            true,
+	"java_aconfig_library":       true,
+	"java_binary":                true,
+	"java_binary_host":           true,
+	"java_import":                true,
+	"java_import_host":           true,
+	"java_library":               true,
+	"java_library_host":          true,
+	"java_library_static":        true,
+	"java_plugin":                true,
+	"java_sdk_library":           true,
+	"java_sdk_library_import":    true,
+	"java_system_modules":        true,
+	"license":                    true,
+	"license_kind":               true,
+	"linker_config":              true,
+	"logical_partition":          true,
+	"ndk_library":                true,
+	"package":                    true,
+	"package_metadata":           true,
+	"platform_compat_config":     true,
+	"prebuilt_etc":               true,
+	"prebuilt_etc_host":          true,
+	"prebuilt_etc_xml":           true,
+	"python_binary":              true,
+	"python_binary_host":         true,
+	"python_test_host":           true,
+	"rust_bindgen":               true,
+	"rust_bindgen_host":          true,
+	"rust_ffi":                   true,
+	"rust_ffi_host":              true,
+	"rust_ffi_host_shared":       true,
+	"rust_ffi_host_static":       true,
+	"rust_ffi_shared":            true,
+	"rust_ffi_static":            true,
+	"sh_binary":                  true,
+	"sh_binary_host":             true,
+	"sysprop_library":            true,
+	"vbmeta":                     true,
+	"xsd_config":                 true,
+}
+
+// IsNativeModuleType reports whether bp2ninja implements the module type itself.
+func IsNativeModuleType(t string) bool {
+	return nativeModuleTypes[t]
+}
+
 // Generate emits global variables, standard rules, and module build edges.
 func (g *Generator) Generate(modules []*eval.EvaluatedModule) error {
 	if g.opts.Siso {
@@ -738,8 +832,10 @@ func (g *Generator) Generate(modules []*eval.EvaluatedModule) error {
 			g.nw = g.testNw
 		}
 
-		// 1. Check if a dynamic plugin or builtin handler handles this module type
-		if handler, ok := g.registry.Get(mod.Type); ok {
+		// 1. Check if a dynamic plugin or builtin handler handles this module type.
+		// Native implementations always win: converted Soong plugins only carry
+		// synthesized stubs and must not shadow real build edges.
+		if handler, ok := g.registry.Get(mod.Type); ok && !IsNativeModuleType(mod.Type) {
 			ctx := &plugins.PluginContext{
 				ModuleName:       mod.Name,
 				ModuleType:       mod.Type,

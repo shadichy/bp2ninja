@@ -540,7 +540,11 @@ func (g *Generator) compileCcSourcesWithSuffix(mod *eval.EvaluatedModule, suffix
 	conlyflags := dedup(mod.GetStringList("conlyflags"))
 
 	var stdCppflags []string
-	if g.isHostModule(mod) && g.opts.ClangCxxPath != "" {
+	// -stdlib=libc++ is a host-toolchain choice; the cross compiler rejects it
+	// during compilation ("argument unused during compilation"), which -Werror
+	// turns fatal. AOSP's own trees never ask for it, so it is only added when
+	// this generation really targets the host.
+	if g.isHostModule(mod) && g.opts.IsHost && g.opts.ClangCxxPath != "" {
 		clangHostLib := filepath.Join(filepath.Dir(filepath.Dir(g.opts.ClangCxxPath)), "lib", "x86_64-unknown-linux-gnu")
 		if fi, err := os.Stat(clangHostLib); err == nil && fi.IsDir() {
 			stdCppflags = append(stdCppflags, "-stdlib=libc++")

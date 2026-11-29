@@ -371,7 +371,8 @@ func printUsage(out io.Writer, argv0 string) {
 	fmt.Fprintf(out, "                             Space-delimited target codegen architectures for ART/VIXL\n")
 	fmt.Fprintf(out, "  -art-host-codegen-archs ARCHES\n")
 	fmt.Fprintf(out, "                             Space-delimited host codegen architectures for ART/VIXL\n")
-	fmt.Fprintf(out, "  -config KEY=VAL            Soong config variable in key=value format (can be repeated)\n\n")
+	fmt.Fprintf(out, "  -config KEY=VAL            Soong config variable in key=value format (can be repeated)\n")
+	fmt.Fprintf(out, "  -product-var KEY=VAL       Soong product variable in key=value format (can be repeated)\n\n")
 
 	fmt.Fprintf(out, "Java and Kotlin toolchain options:\n")
 	fmt.Fprintf(out, "  -bootclasspath PATHS       Colon-delimited bootclasspath JAR paths (prepended to all classpaths)\n")
@@ -523,6 +524,7 @@ func main() {
 		includeRoot         string
 		pluginPaths         stringListFlag
 		configVars          stringListFlag
+		productVars         stringListFlag
 		excludeDirs         stringListFlag
 		targets             stringListFlag
 		excludeTargets      stringListFlag
@@ -605,6 +607,7 @@ func main() {
 	flag.StringVar(&artTargetCodegen, "art-target-codegen-archs", "", "Space-delimited target codegen architectures for ART/VIXL")
 	flag.StringVar(&artHostCodegen, "art-host-codegen-archs", "", "Space-delimited host codegen architectures for ART/VIXL")
 	flag.Var(&configVars, "config", "Soong config variable in key=value format (can be repeated)")
+	flag.Var(&productVars, "product-var", "Soong product variable in key=value format (can be repeated); an undeclared product variable is false")
 
 	// 3.5. Java and Kotlin Toolchain Options
 	var bootclasspathFlags pathListFlag
@@ -914,6 +917,13 @@ func main() {
 	}
 
 	evalCtx := eval.NewContext(configMap, arch)
+	for _, pv := range productVars {
+		if k, v, ok := strings.Cut(pv, "="); ok {
+			evalCtx.ProductVariables[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		} else if k = strings.TrimSpace(pv); k != "" {
+			evalCtx.ProductVariables[k] = "true"
+		}
+	}
 	evalCtx.IsHost = isHost
 	if artTargetCodegen != "" {
 		evalCtx.TargetCodegenArches = strings.Fields(artTargetCodegen)

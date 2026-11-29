@@ -131,9 +131,9 @@ func (g *Generator) generateCcBinary(mod *eval.EvaluatedModule) ([]string, error
 
 	if prefix != "" {
 		err = g.nw.Build(ninja.BuildEdge{
-			Outputs:   []string{target},
-			Rule:      "prefix_symbols",
-			Inputs:    []string{linkTarget},
+			Outputs: []string{target},
+			Rule:    "prefix_symbols",
+			Inputs:  []string{linkTarget},
 			Variables: map[string]string{
 				"prefix": prefix,
 			},
@@ -1983,9 +1983,9 @@ func (g *Generator) getModuleTargetOutputs(lib string, preferExt string) []strin
 	if strings.HasSuffix(lib, "-cpp") || strings.HasSuffix(lib, "-ndk") {
 		cleanStem := strings.TrimPrefix(lib, "lib")
 		if preferExt == ".a" {
-			return []string{filepath.Join(g.libDir(), "lib" + cleanStem + ".a")}
+			return []string{filepath.Join(g.libDir(), "lib"+cleanStem+".a")}
 		}
-		return []string{filepath.Join(g.libDir(), "lib" + cleanStem + ".so")}
+		return []string{filepath.Join(g.libDir(), "lib"+cleanStem+".so")}
 	}
 
 	// Authentic platform sysroot CRT objects and prebuilts fallback
@@ -2537,6 +2537,19 @@ func (g *Generator) resolveStaticLibPath(name string) string {
 		for _, o := range outs {
 			if strings.HasSuffix(o, ".a") {
 				return o
+			}
+		}
+	}
+	// A Soong label ("//external/llvm-libc:llvmlibc") names a module, not a
+	// file: its archive is libdir/lib<module>.a. Building a path out of the
+	// label itself invents directories that never exist.
+	if i := strings.LastIndex(name, ":"); i >= 0 {
+		name = name[i+1:]
+		if outs, ok := g.moduleOutputs[name]; ok {
+			for _, o := range outs {
+				if strings.HasSuffix(o, ".a") {
+					return o
+				}
 			}
 		}
 	}

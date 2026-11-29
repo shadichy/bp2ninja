@@ -36,6 +36,7 @@ type Context struct {
 	CustomModuleTypes   map[string]string // soong_config_module_type name -> base module_type
 	Modules             []*EvaluatedModule
 	ConfigVariables     map[string]string // e.g. "target_board_platform" -> "sm8450"
+	ProductVariables    map[string]string // e.g. "malloc_low_memory" -> "true"
 	TargetArch          string
 	IsHost              bool
 	HostCodegenArches   []string
@@ -64,6 +65,7 @@ func NewContext(configVars map[string]string, targetArch string) *Context {
 		CustomModuleTypes:   make(map[string]string),
 		Modules:             make([]*EvaluatedModule, 0),
 		ConfigVariables:     configVars,
+		ProductVariables:    make(map[string]string),
 		TargetArch:          targetArch,
 		IsHost:              false,
 		HostCodegenArches:   hostCodegen,
@@ -252,6 +254,7 @@ func cloneProperty(val interface{}) interface{} {
 }
 
 func (c *Context) applyVariants(mod *EvaluatedModule) {
+	c.applyProductVariables(mod)
 	c.applySoongConfigVariables(mod)
 	c.applyArch(mod)
 	c.applyMultilib(mod)
@@ -282,6 +285,8 @@ func (c *Context) applyDefaults(mod *EvaluatedModule) bool {
 		appliedAny = true
 		// Recursively apply defaults to defMod if it has any
 		c.applyDefaults(defMod)
+		// A defaults block may itself be product-variable conditional
+		c.applyProductVariables(defMod)
 
 		for k, defVal := range defMod.Properties {
 			if k == "name" || k == "defaults" {
@@ -498,6 +503,78 @@ func (c *Context) applySoongConfigVariables(mod *EvaluatedModule) {
 			}
 		}
 	}
+}
+
+// applyProductVariables expands Soong product_variables blocks. A variable is
+// active only when it was declared on the command line (-product-var
+// name=true); Soong treats an undeclared bool product variable as false, so
+// no implicit defaults are invented here. Any <exclude_*> list removes the
+// named entries from its positive counterpart, which is how AOSP picks one
+// native allocator over another.
+func (c *Context) applyProductVariables(mod *EvaluatedModule) {
+	rawVars, ok := mod.Properties["product_variables"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	delete(mod.Properties, "product_variables")
+
+	for varName, rawBranch := range rawVars {
+		val, declared := c.ProductVariables[varName]
+		if !declared {
+			continue
+		}
+		branch, isMap := rawBranch.(map[string]interface{})
+		if !isMap {
+			continue
+		}
+		// String-valued product variables use per-value branches; bool ones
+		// (the common case) simply switch the whole block on.
+		if valueBranch, ok := branch[val].(map[string]interface{}); ok {
+			branch = valueBranch
+		} else if val != "true" && val != "1" {
+			continue
+		}
+
+		// Exclusions are applied after every addition: map iteration order is
+		// random, and an exclude that ran first would miss the entry the same
+		// block adds.
+		var excluded []string
+		for propName, propVal := range branch {
+			if strings.HasPrefix(propName, "exclude_") {
+				excluded = append(excluded, toStringList(propVal)...)
+				continue
+			}
+			if existing, found := mod.Properties[propName]; found {
+				mod.Properties[propName] = mergeProperties(existing, propVal)
+			} else {
+				mod.Properties[propName] = cloneProperty(propVal)
+			}
+		}
+		// Soong's exclude_static_libs drops the module from both library lists.
+		for _, target := range []string{"static_libs", "whole_static_libs"} {
+			if _, present := mod.Properties[target]; present {
+				mod.Properties[target] = removeStringList(mod.Properties[target], excluded)
+			}
+		}
+	}
+}
+
+// removeStringList returns base without the entries named in drop.
+func removeStringList(base interface{}, drop []string) interface{} {
+	if len(drop) == 0 {
+		return base
+	}
+	dropSet := make(map[string]bool, len(drop))
+	for _, d := range drop {
+		dropSet[d] = true
+	}
+	out := make([]string, 0, len(drop))
+	for _, entry := range toStringList(base) {
+		if !dropSet[entry] {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 // applyArch expands architecture-specific properties based on Context.TargetArch.

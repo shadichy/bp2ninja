@@ -91,8 +91,10 @@ type Options struct {
 	ExtraJavacflags []string // Extra flags passed to javac compilation (or via $JAVACFLAGS)
 
 	// VNDK options
-	Vndk    bool   // Enable VNDK snapshot headers and discovery (default: false)
-	VndkDir string // Base directory containing VNDK snapshots (<path>/v<api level>)
+	Vndk         bool   // Enable VNDK snapshot headers and discovery (default: false)
+	HonorStl     bool   // Honour `stl: "none"` at link time (default: false)
+	HonorSysLibs bool   // Honour an explicitly empty system_shared_libs with -nostdlib (default: false)
+	VndkDir      string // Base directory containing VNDK snapshots (<path>/v<api level>)
 
 	// Module filtering
 	Targets        []string // If non-empty, only generate these module names (positive filter)

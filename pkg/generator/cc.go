@@ -131,9 +131,9 @@ func (g *Generator) generateCcBinary(mod *eval.EvaluatedModule) ([]string, error
 
 	if prefix != "" {
 		err = g.nw.Build(ninja.BuildEdge{
-			Outputs:   []string{target},
-			Rule:      "prefix_symbols",
-			Inputs:    []string{linkTarget},
+			Outputs: []string{target},
+			Rule:    "prefix_symbols",
+			Inputs:  []string{linkTarget},
 			Variables: map[string]string{
 				"prefix": prefix,
 			},
@@ -1980,9 +1980,9 @@ func (g *Generator) getModuleTargetOutputs(lib string, preferExt string) []strin
 	if strings.HasSuffix(lib, "-cpp") || strings.HasSuffix(lib, "-ndk") {
 		cleanStem := strings.TrimPrefix(lib, "lib")
 		if preferExt == ".a" {
-			return []string{filepath.Join(g.libDir(), "lib" + cleanStem + ".a")}
+			return []string{filepath.Join(g.libDir(), "lib"+cleanStem+".a")}
 		}
-		return []string{filepath.Join(g.libDir(), "lib" + cleanStem + ".so")}
+		return []string{filepath.Join(g.libDir(), "lib"+cleanStem+".so")}
 	}
 
 	// Authentic platform sysroot CRT objects and prebuilts fallback
@@ -2359,6 +2359,32 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 		clangHostLib := filepath.Join(filepath.Dir(filepath.Dir(g.opts.ClangCxxPath)), "lib", "x86_64-unknown-linux-gnu")
 		if fi, err := os.Stat(clangHostLib); err == nil && fi.IsDir() {
 			baseFlags = append(baseFlags, "-stdlib=libc++", "-L"+clangHostLib, "-Wl,-rpath,"+clangHostLib)
+		}
+	}
+
+	// Soong semantics for the C++ runtime: `stl: "none"` means the module must
+	// not link a standard library. bp2ninja never adds -lc++ itself, the clang++
+	// driver does, so the property can only be honoured by suppressing that
+	// default. Without this, libc, libm, libdl and ld-android (all stl: none in
+	// bionic) record a NEEDED entry for a C++ runtime they do not use.
+	if g.opts.HonorStl && !g.isHostModule(mod) {
+		switch mod.GetString("stl") {
+		case "none":
+			baseFlags = append(baseFlags, "-nostdlib++")
+		case "libc++_static":
+			baseFlags = append(baseFlags, "-static-libstdc++")
+		}
+	}
+
+	// An explicitly empty system_shared_libs means "link no system libraries at
+	// all" (that is what keeps ld-android.so free of NEEDED entries). The driver
+	// adds -lc -ldl -lm regardless, so they are suppressed with -nostdlib. This
+	// is opt-in: it also drops the compiler builtins, which some modules need.
+	if g.opts.HonorSysLibs && !g.isHostModule(mod) {
+		if raw, ok := mod.Properties["system_shared_libs"]; ok {
+			if list, isList := raw.([]interface{}); isList && len(list) == 0 {
+				baseFlags = append(baseFlags, "-nostdlib")
+			}
 		}
 	}
 

@@ -355,6 +355,8 @@ func printUsage(out io.Writer, argv0 string) {
 	fmt.Fprintf(out, "  -sysroot DIR               Path to target Android sysroot (auto-derived with -ndk)\n")
 	fmt.Fprintf(out, "  -prebuilt-libs DIR         Directory containing prebuilt .so / .a libraries for linker search path\n")
 	fmt.Fprintf(out, "  -vndk                      Enable VNDK snapshot headers and discovery (default: false)\n")
+	fmt.Fprintf(out, "  -honor-stl                 Honour stl: \"none\" with -nostdlib++ so no C++ runtime is linked (default: false)\n")
+	fmt.Fprintf(out, "  -honor-system-shared-libs  Honour an empty system_shared_libs with -nostdlib (default: false)\n")
 	fmt.Fprintf(out, "  -vndk-dir PATH             Base directory containing VNDK snapshots (auto-discovers <path>/v<api level>)\n")
 	fmt.Fprintf(out, "  -skip-abi-level LEVEL      Base ABI level threshold for skipping platform libraries (default: 0)\n")
 	fmt.Fprintf(out, "  -disable-skip-abis         Disable skipping base ABI libraries (force APEX resolution)\n\n")
@@ -527,6 +529,8 @@ func main() {
 		targets             stringListFlag
 		excludeTargets      stringListFlag
 		vndk                bool
+		honorStl            bool
+		honorSysLibs        bool
 		vndkDir             string
 		convertPluginTarget string
 		genGoWork           bool
@@ -580,6 +584,8 @@ func main() {
 	flag.StringVar(&sysrootDir, "sysroot", "", "Path to target Android sysroot (auto-derived with -ndk)")
 	flag.StringVar(&prebuiltLibs, "prebuilt-libs", "", "Directory containing prebuilt .so / .a libraries")
 	flag.BoolVar(&vndk, "vndk", false, "Enable VNDK snapshot headers and discovery (default: false)")
+	flag.BoolVar(&honorStl, "honor-stl", false, "Honour stl: \"none\" by linking with -nostdlib++ (default: false)")
+	flag.BoolVar(&honorSysLibs, "honor-system-shared-libs", false, "Honour an explicitly empty system_shared_libs with -nostdlib (default: false)")
 	flag.StringVar(&vndkDir, "vndk-dir", "", "Base directory containing VNDK snapshots (auto-discovers <path>/v<api level>)")
 	var skipAbiLevel int
 	var disableSkipAbis bool
@@ -1395,6 +1401,8 @@ func main() {
 		}
 	}
 	opts.Vndk = vndk
+	opts.HonorStl = honorStl
+	opts.HonorSysLibs = honorSysLibs
 	opts.VndkDir = vndkDir
 	opts.Targets = targets
 	opts.ExcludeTargets = excludeTargets

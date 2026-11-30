@@ -328,7 +328,7 @@ func printUsage(out io.Writer, argv0 string) {
 	fmt.Fprintf(out, "\nTranslate Android.bp (Soong/Blueprint) build manifests into Ninja build files.\n\n")
 
 	fmt.Fprintf(out, "Core options:\n")
-	fmt.Fprintf(out, "  -bp PATH                   Path to target Android.bp file or directory (default: \"Android.bp\")\n")
+	fmt.Fprintf(out, "  -bp PATH                   Android.bp path(s); repeatable, comma/colon list; root first, dependencies after\n")
 	fmt.Fprintf(out, "  -o FILE                    Output Ninja build file path (default: \"build.ninja\")\n")
 	fmt.Fprintf(out, "  -out DIR                   Output directory for build artifacts (default: \"out\")\n")
 	fmt.Fprintf(out, "  -top DIR                   Top of Android source tree (defaults to $ANDROID_BUILD_TOP or \".\")\n")
@@ -502,6 +502,7 @@ func main() {
 
 	var (
 		bpFile              string
+		bpPaths             pathListFlag
 		outFile             string
 		outDir              string
 		prefix              string
@@ -556,7 +557,7 @@ func main() {
 	)
 
 	// 1. Core Options
-	flag.StringVar(&bpFile, "bp", "Android.bp", "Path to target Android.bp file or directory")
+	flag.Var(&bpPaths, "bp", "Android.bp path(s); repeatable, and each value may be comma or colon separated. The first is the root tree, the rest are dependency trees")
 	flag.StringVar(&outFile, "o", "build.ninja", "Output Ninja build file path")
 	flag.StringVar(&outDir, "out", "out", "Output directory for build artifacts")
 	flag.StringVar(&topDir, "top", "", "Top of Android source tree (defaults to $ANDROID_BUILD_TOP or current dir)")
@@ -729,8 +730,13 @@ func main() {
 	}
 
 	if len(positional) > 0 {
-		bpFile = positional[0]
+		bpPaths = append(pathListFlag{positional[0]}, bpPaths...)
 	}
+	if len(bpPaths) == 0 {
+		bpPaths = pathListFlag{"Android.bp"}
+	}
+	bpFile = bpPaths[0]
+	extraBps := append([]string{}, bpPaths[1:]...)
 
 	if noCache {
 		useCache = false
@@ -1109,6 +1115,30 @@ func main() {
 	}
 
 	// Sort child files so parent directories are evaluated before deeper children
+	// Dependency Blueprint trees named after the first -bp entry: their modules
+	// join this graph, so their exported static archives and shared libraries are
+	// buildable here without a prebuilt copy or a symlink into the build root.
+	for _, inc := range extraBps {
+		incPath := inc
+		if fi, err := os.Stat(incPath); err == nil && fi.IsDir() {
+			incPath = filepath.Join(incPath, "Android.bp")
+		}
+		fi, err := os.Stat(incPath)
+		if err != nil || fi.IsDir() {
+			fmt.Fprintf(os.Stderr, "Warning: -bp %s: no Android.bp found\n", inc)
+			continue
+		}
+		absInc, err := filepath.Abs(incPath)
+		if err != nil || evaluatedFiles[absInc] {
+			continue
+		}
+		childFiles = append(childFiles, childFile{
+			path:   incPath,
+			relDir: filepath.Dir(incPath),
+			depth:  0,
+		})
+	}
+
 	sort.Slice(childFiles, func(i, j int) bool {
 		if childFiles[i].depth != childFiles[j].depth {
 			return childFiles[i].depth < childFiles[j].depth

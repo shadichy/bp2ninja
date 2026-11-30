@@ -2365,6 +2365,32 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 		}
 	}
 
+	// Soong semantics for the C++ runtime: `stl: "none"` means the module must
+	// not link a standard library. bp2ninja never adds -lc++ itself, the clang++
+	// driver does, so the property can only be honoured by suppressing that
+	// default. Without this, libc, libm, libdl and ld-android (all stl: none in
+	// bionic) record a NEEDED entry for a C++ runtime they do not use.
+	if g.opts.HonorStl && !g.isHostModule(mod) {
+		switch mod.GetString("stl") {
+		case "none":
+			baseFlags = append(baseFlags, "-nostdlib++")
+		case "libc++_static":
+			baseFlags = append(baseFlags, "-static-libstdc++")
+		}
+	}
+
+	// An explicitly empty system_shared_libs means "link no system libraries at
+	// all" (that is what keeps ld-android.so free of NEEDED entries). The driver
+	// adds -lc -ldl -lm regardless, so they are suppressed with -nostdlib. This
+	// is opt-in: it also drops the compiler builtins, which some modules need.
+	if g.opts.HonorSysLibs && !g.isHostModule(mod) {
+		if raw, ok := mod.Properties["system_shared_libs"]; ok {
+			if list, isList := raw.([]interface{}); isList && len(list) == 0 {
+				baseFlags = append(baseFlags, "-nostdlib")
+			}
+		}
+	}
+
 	// Shared library dependencies mapped directly without source verification
 	for _, lib := range mod.GetStringList("shared_libs") {
 		clean := sanitizeLibName(lib)

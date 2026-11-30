@@ -1392,7 +1392,7 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 				// Any /apex/ path from ambient environment (e.g. CFLAGS/CXXFLAGS exported by makeapex)
 				// is strictly fallback (Tier 1) so it never shadows local source headers.
 				tier1 = append(tier1, flag)
-			} else if strings.Contains(flag, "vndk") {
+			} else if isVndkSnapshotPath(flag) {
 				if g.opts.Vndk {
 					tier4 = append(tier4, flag)
 				}
@@ -1406,7 +1406,7 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 	for _, inc := range incs {
 		if isApexScopedPath(inc) {
 			tier1 = append(tier1, inc)
-		} else if strings.Contains(inc, "vndk") {
+		} else if isVndkSnapshotPath(inc) {
 			if g.opts.Vndk {
 				tier4 = append(tier4, inc)
 			}
@@ -1419,7 +1419,7 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 		if strings.HasPrefix(flag, "-I") || strings.HasPrefix(flag, "-isystem") {
 			if isApexScopedPath(flag) {
 				tier1 = append(tier1, flag)
-			} else if strings.Contains(flag, "vndk") {
+			} else if isVndkSnapshotPath(flag) {
 				if g.opts.Vndk {
 					tier4 = append(tier4, flag)
 				}

@@ -2539,6 +2539,15 @@ func (g *Generator) resolveStaticLibPath(name string) string {
 			}
 		}
 	}
+	// Soong static_libs entries sometimes name a module rather than a file
+	// (e.g. "//external/llvm-libc:llvmlibc"). Strip the label down to its
+	// module name so we look for libllvmlibc.a, never a path containing ':'.
+	if i := strings.LastIndex(name, ":"); i >= 0 {
+		name = name[i+1:]
+	}
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
 	libName := name
 	if !strings.HasPrefix(libName, "lib") {
 		libName = "lib" + libName

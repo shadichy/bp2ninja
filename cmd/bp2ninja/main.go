@@ -62,6 +62,7 @@ var valueFlags = map[string]bool{
 	"out":                      true,
 	"top":                      true,
 	"include-root":             true,
+	"include":                  true,
 	"prefix":                   true,
 	"exclude-dir":              true,
 	"target":                   true,

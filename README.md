@@ -69,9 +69,9 @@ In official AOSP builds, converting Blueprint files requires running `soong_buil
 - **AIDL & Dynamic Linker Configurations**: Full support for `aidl_library` (re-usable AIDL interface packages with `strip_import_prefix`) and `linker_config` (converts `linker.config.json` manifests into binary `linker.config.pb` via `conv_linker_config` staged to `out/etc/`).
 - **Filesystem & Partition Images**: Natively generates Android boot images (`bootimg` via `mkbootimg`), verified boot metadata (`vbmeta` / `avb_gen_vbmeta_image` via `avbtool`), dynamic partition super images (`logical_partition` via `lpmake`), declarative symlinks (`install_symlink`), and validated XMLs (`prebuilt_etc_xml` with `xmllint` validation against `.xsd` / `.dtd`).
 - **Authentic Platform Sysroot & Include Precedence**:
-  - **4-Tier Header Precedence**: APEX platform headers (`/apex/include`, `/apex/com.android.ext.framework.base/include`) and sysroots strictly precede auto-discovered VNDK snapshot paths (`/opt/android-sdk/vndk/v<API>`), preventing VNDK header shadowing.
+  - **4-Tier Header Precedence**: Platform headers from `-prebuilt-libs`/`-sysroot` and sysroots strictly precede auto-discovered VNDK snapshot paths (`/opt/android-sdk/vndk/v<API>`), preventing VNDK header shadowing.
   - **ABI Skipping Policy**: `-disable-skip-abis` / `-skip-abi-level` enables linking against custom platform APEXes and suppresses older VNDK snapshot paths.
-  - **Platform Sysroot CRT Resolution**: Supports authentic Bionic platform sysroots (`-sysroot /apex/com.android.runtime.dev`) directly, resolving startup objects and injecting `-L` and `-B`.
+  - **Platform Sysroot CRT Resolution**: Supports authentic Bionic platform sysroots (`-sysroot /path/to/apex/mount`) directly, resolving startup objects and injecting `-L` and `-B`.
 - **Java Toolchain UTF-8 & Modular System Modules**: Exports `LC_ALL=C.UTF-8` and `-Dfile.encoding=UTF-8` with `-encoding UTF-8` (or custom `-java-encoding`) across all `javac` rules; supports `java_system_modules` (`jlink`).
 - **HIDL Hardware Interfaces (`hidl_interface`, `hidl_package_root`)**: Full support for Android HIDL code generation via `hidl-gen`. Generates C++ sources (`_genc++`), C++ headers (`_genc++_headers`), and Java interface deliverables (`*-java.jar`, e.g. `android.hidl.base-V1.0-java`). Automatically routes generated headers into dependent C++ libraries (such as `libhidlbase`), and compiles Java interfaces with `javac` against `system/android.jar`.
 - **AConfig (`cc_aconfig_library`)**: Supports Android 14+ feature flag declarations, invoking `aconfig create-cpp-lib` to produce headers and static archives.
@@ -380,7 +380,7 @@ ninja -f calculator.ninja
 # Compiling platform services prioritizing authentic Extractive APEX physical JARs:
 bp2ninja -bp frameworks/base/services \
          -prebuilt-jars prebuilts/target/art/share/art/art-module-lib.jar \
-         -bootclasspath /apex/com.android.art/share/art/art-module-lib.jar \
+         -bootclasspath "$DEP_JAR_PATH" \
          -o services.ninja
 ninja -f services.ninja
 ```

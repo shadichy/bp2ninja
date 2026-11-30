@@ -1311,16 +1311,11 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 	var idirafterIncs []string
 
 	if !g.isHostModule(mod) {
-		for _, apexInc := range []string{
-			"/apex/com.android.ext.framework.base/include",
-			"/apex/include",
-		} {
-			if fi, err := os.Stat(apexInc); err == nil && fi.IsDir() {
-				if cxxMode {
-					idirafterIncs = append(idirafterIncs, "-idirafter", apexInc)
-				} else {
-					tier1 = append(tier1, "-I"+apexInc)
-				}
+		for _, inc := range g.extraPrebuiltIncludeRoots() {
+			if cxxMode {
+				idirafterIncs = append(idirafterIncs, "-idirafter", inc)
+			} else {
+				tier1 = append(tier1, "-I"+inc)
 			}
 		}
 		if g.opts.SysrootDir != "" {
@@ -1393,7 +1388,7 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 	// Classify ambient environment includes from EnvCflags and EnvCppflags
 	for _, flag := range append(g.opts.EnvCflags, g.opts.EnvCppflags...) {
 		if strings.HasPrefix(flag, "-I") || strings.HasPrefix(flag, "-isystem") {
-			if strings.Contains(flag, "/apex/") {
+			if isApexScopedPath(flag) {
 				// Any /apex/ path from ambient environment (e.g. CFLAGS/CXXFLAGS exported by makeapex)
 				// is strictly fallback (Tier 1) so it never shadows local source headers.
 				tier1 = append(tier1, flag)
@@ -1409,7 +1404,7 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 
 	// Classify module includes, generated headers, and include_dirs into tiers
 	for _, inc := range incs {
-		if strings.Contains(inc, "/apex/") {
+		if isApexScopedPath(inc) {
 			tier1 = append(tier1, inc)
 		} else if strings.Contains(inc, "vndk") {
 			if g.opts.Vndk {
@@ -1422,7 +1417,7 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 
 	for _, flag := range append(mod.GetStringList("cflags"), mod.GetStringList("cppflags")...) {
 		if strings.HasPrefix(flag, "-I") || strings.HasPrefix(flag, "-isystem") {
-			if strings.Contains(flag, "/apex/") {
+			if isApexScopedPath(flag) {
 				tier1 = append(tier1, flag)
 			} else if strings.Contains(flag, "vndk") {
 				if g.opts.Vndk {
@@ -1507,7 +1502,7 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 	// Filter Tier 4 VNDK snapshot includes if APEX platform headers are present in tier1 or tier2
 	hasApexHeaders := false
 	for _, inc := range append(tier1, tier2...) {
-		if strings.Contains(inc, "/apex/") {
+		if isApexScopedPath(inc) {
 			hasApexHeaders = true
 			break
 		}
@@ -1994,12 +1989,6 @@ func (g *Generator) getModuleTargetOutputs(lib string, preferExt string) []strin
 				return []string{candidate}
 			}
 		}
-		if strings.HasPrefix(g.opts.SysrootDir, "/apex/") {
-			candidate := filepath.Join("/apex", "lib64", base+".o")
-			if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() {
-				return []string{candidate}
-			}
-		}
 	}
 	return nil
 }
@@ -2261,26 +2250,13 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 		ldDirs = append(ldDirs, "-L"+g.libDir())
 	}
 
-	if !g.isHostModule(mod) && g.prefixMode() {
-		for _, apexLib := range []string{"/apex/lib64", "/apex/lib"} {
-			if fi, err := os.Stat(apexLib); err == nil && fi.IsDir() {
-				ldDirs = append(ldDirs, "-L"+apexLib)
-			}
-		}
-	}
-
 	var sysrootFlags []string
 	if !g.isHostModule(mod) && g.opts.SysrootDir != "" {
 		for _, sub := range []string{archLibSub(g.opts.TargetArch), "lib64", "lib"} {
 			sysLib := filepath.Join(g.opts.SysrootDir, sub)
-			if fi, err := os.Stat(sysLib); (err == nil && fi.IsDir()) || g.opts.AllowMissingDeps || strings.HasPrefix(g.opts.SysrootDir, "/apex/") {
+			if fi, err := os.Stat(sysLib); (err == nil && fi.IsDir()) || g.opts.AllowMissingDeps {
 				sysrootFlags = append(sysrootFlags, "-L"+sysLib, "-B"+sysLib)
 				break
-			}
-		}
-		if strings.HasPrefix(g.opts.SysrootDir, "/apex/") {
-			if fi, err := os.Stat("/apex/lib64"); (err == nil && fi.IsDir()) || g.opts.AllowMissingDeps || strings.HasPrefix(g.opts.SysrootDir, "/apex/") {
-				sysrootFlags = append(sysrootFlags, "-L/apex/lib64", "-B/apex/lib64")
 			}
 		}
 	}
@@ -2568,7 +2544,7 @@ func (g *Generator) resolveStaticLibPath(name string) string {
 		libName = "lib" + libName
 	}
 
-	// Check if prebuilt archive exists in sysroot or /apex
+	// Check if the prebuilt archive exists in the sysroot
 	var candidates []string
 	if g.opts.SysrootDir != "" {
 		for _, sub := range []string{archLibSub(g.opts.TargetArch), "lib64", "lib"} {
@@ -2576,7 +2552,6 @@ func (g *Generator) resolveStaticLibPath(name string) string {
 			candidates = append(candidates, filepath.Join(g.opts.SysrootDir, "usr", sub, libName+".a"))
 		}
 	}
-	candidates = append(candidates, filepath.Join("/apex", "lib64", libName+".a"), filepath.Join("/apex", "lib", libName+".a"))
 	for _, cand := range candidates {
 		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
 			return cand

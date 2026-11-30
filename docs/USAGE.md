@@ -192,7 +192,7 @@ If no path is specified, `bp2ninja` defaults to looking for an `Android.bp` file
 - **`-skip-abi-level <n>`** *(default: `0`)*:
   Base Android ABI skip level threshold (corresponds to makeapex / apexm `--skip-abi-level`).
 - **`-disable-skip-abis`** *(default: `false`)*:
-  Disables base Android ABI library skipping. Forces resolution against custom in-tree/APEX platform headers and libraries (`/apex/include`, `/apex/com.android.ext.framework.base/include`), and suppresses shadowing VNDK snapshot headers.
+  Disables base Android ABI library skipping. Forces resolution against in-tree and prebuilt platform headers and libraries (the include roots derived from `-prebuilt-libs` and `-sysroot`), and suppresses shadowing VNDK snapshot headers.
 - **`-cflags <flags>`, `-ccflags <flags>`**:
   Extra C compiler flags (can also be passed via the `$CFLAGS` or `$CCFLAGS` environment variables).
 - **`-cppflags <flags>`, `-cxxflags <flags>`**:
@@ -383,12 +383,12 @@ bp2ninja -bp packages/apps/ExactCalculator -o calculator.ninja
 ninja -f calculator.ninja
 ```
 
-When building platform services or Extractive APEX components out-of-tree, physical JARs (such as `art-module-lib.jar` or `/apex/com.android.art/share/art/art-module-lib.jar`) can be injected and prioritized ahead of synthetic phony targets:
+When building platform services or Extractive APEX components out-of-tree, physical JARs (such as `art-module-lib.jar` or the copy a dependency publishes under its `share/` tree) can be injected and prioritized ahead of synthetic phony targets:
 
 ```bash
 bp2ninja -bp frameworks/base/services \
          -prebuilt-jars prebuilts/target/art/share/art/art-module-lib.jar \
-         -bootclasspath /apex/com.android.art/share/art/art-module-lib.jar \
+         -bootclasspath "$DEP_JAR_PATH" \
          -o services.ninja
 
 ninja -f services.ninja
@@ -397,7 +397,7 @@ ninja -f services.ninja
 #### 7-Tier Classpath Precedence Hierarchy:
 1. **Tier 0 (Explicit Bootclasspath & Extra Injections)**: Entries from `-bootclasspath` and `-extra-jars` (or `$BOOTCLASSPATH`, `$EXTRA_JARS`), placed at the very head.
 2. **Tier 1 (In-Tree / Graph-Local Module Outputs)**: Authentic outputs produced by modules in the same Ninja manifest (`g.moduleOutputs`, AIDL interfaces, Droidstubs, XSD configs, Java genrules).
-3. **Tier 2 (Extractive APEX & Shadow Prebuilt JARs)**: Physical JARs located via `-prebuilt-jars`, `/apex/*/share/*/*.jar`, and `${TopDir}/prebuilts/target/*/share/*/*.jar`. Automatically maps conceptual Blueprint dependencies (`art.module.public.api.stubs.module_lib` $\to$ `art-module-lib.jar`) and **suppresses dummy phony rule generation**.
+3. **Tier 2 (Extractive APEX & Shadow Prebuilt JARs)**: Physical JARs located via `-prebuilt-jars`, the `share/` and `javalib/` trees of `-prebuilt-libs`/`-sysroot`, and `${TopDir}/prebuilts/target/*/share/*/*.jar`. Automatically maps conceptual Blueprint dependencies (`art.module.public.api.stubs.module_lib` $\to$ `art-module-lib.jar`) and **suppresses dummy phony rule generation**.
 4. **Tier 3 (Platform SDK Boot & Core Jars)**: `sdk_version` boot libraries (`art-module-lib.jar`, `core-libart.jar`) and SDK `android.jar`.
 5. **Tier 4 (In-Tree SDK Prebuilts)**: `${TopDir}/prebuilts/sdk/<api>/public/<lib>.jar`.
 6. **Tier 5 (Host Environment `$CLASSPATH`)**: System classpath fallback.

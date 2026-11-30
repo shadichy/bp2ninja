@@ -80,16 +80,16 @@ func (g *Generator) generateBpf(mod *eval.EvaluatedModule) ([]string, error) {
 			"-I"+filepath.Join(g.opts.SysrootDir, "include"),
 			"-I"+filepath.Join(g.opts.SysrootDir, "usr", "include"),
 			"-I"+filepath.Join(g.opts.SysrootDir, "usr", "include", triple),
-			"-I/apex/include",
-			"-I/apex/include/bpf",
 		)
 	} else if g.opts.NDKDir != "" {
 		cflags = append(cflags,
 			"-I"+filepath.Join(g.opts.NDKDir, "toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"),
 			"-I"+filepath.Join(g.opts.NDKDir, "toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include", triple),
-			"-I/apex/include",
-			"-I/apex/include/bpf",
 		)
+	}
+	// Platform bpf headers come from whatever the build provides as prebuilts.
+	for _, root := range g.extraPrebuiltIncludeRoots() {
+		cflags = append(cflags, "-I"+root, "-I"+filepath.Join(root, "bpf"))
 	}
 	for _, dir := range mod.GetStringList("local_include_dirs") {
 		incPath := dir

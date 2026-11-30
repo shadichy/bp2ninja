@@ -347,8 +347,8 @@ func (g *Generator) initPrebuiltJarIndex() {
 		}
 	}
 
-	// 5. Extracted APEX directories in sysroot / host container (/apex/*/share, /apex/share) (fallback)
-	for _, apexRoot := range []string{"/apex", filepath.Join(g.opts.SysrootDir, "share")} {
+	// 5. Extracted APEX directories beside the sysroot and the prebuilt lib dir
+	for _, apexRoot := range g.apexShareRoots() {
 		if fi, err := os.Stat(apexRoot); err == nil && fi.IsDir() {
 			g.scanDirForJars(apexRoot, 10, true)
 		}

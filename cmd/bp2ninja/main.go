@@ -378,6 +378,7 @@ func printUsage(out io.Writer, argv0 string) {
 	fmt.Fprintf(out, "Java and Kotlin toolchain options:\n")
 	fmt.Fprintf(out, "  -bootclasspath PATHS       Colon-delimited bootclasspath JAR paths (prepended to all classpaths)\n")
 	fmt.Fprintf(out, "  -prebuilt-jars PATHS       Colon-delimited directories or files containing prebuilt JARs\n")
+	fmt.Fprintf(out, "  -include DIRS              Comma- or colon-delimited include roots for dependency headers\n")
 	fmt.Fprintf(out, "  -extra-jars PATHS          Colon-delimited extra JAR files or directories to inject\n")
 	fmt.Fprintf(out, "  -android-jar PATH          Explicit path to SDK android.jar (or via $ANDROID_JAR)\n")
 	fmt.Fprintf(out, "  -javacflags FLAGS          Extra flags passed to javac compilation (or via $JAVACFLAGS)\n")
@@ -596,8 +597,10 @@ func main() {
 	flag.StringVar(&clangPath, "cc", "clang", "C compiler executable path")
 	flag.StringVar(&clangCxxPath, "cxx", "clang++", "C++ compiler executable path")
 	flag.StringVar(&ldPath, "ld", "ld.lld", "Linker executable path")
+	var extraInclude string
 	flag.StringVar(&extraCflags, "cflags", "", "Extra C compiler flags (or via $CFLAGS / $CCFLAGS)")
 	flag.StringVar(&extraCcflags, "ccflags", "", "Alias for -cflags")
+	flag.StringVar(&extraInclude, "include", "", "Comma- or colon-delimited include directories for dependency headers")
 	flag.StringVar(&extraCppflags, "cppflags", "", "Extra C++ flags (or via $CPPFLAGS / $CXXFLAGS)")
 	flag.StringVar(&extraCppflags, "cxxflags", "", "Alias for -cppflags")
 	flag.StringVar(&extraLdflags, "ldflags", "", "Extra linker flags (or via $LDFLAGS)")
@@ -1426,6 +1429,18 @@ func main() {
 	opts.CachedSubninjas = cachedSubninjas
 
 	// Separate CLI flags and environment variables to enforce strict CLI search precedence
+	// -include takes the directories a dependency exports its headers from (and
+	// each one's include/ subtree), so recipes no longer locate archives or
+	// symlink them into the build root. Typically: -include "${DEPENDENCY_PATH//:/,}"
+	var includeDirs []string
+	for _, tok := range strings.FieldsFunc(extraInclude, func(r rune) bool { return r == ',' || r == ':' }) {
+		tok = strings.TrimSpace(tok)
+		if tok == "" {
+			continue
+		}
+		includeDirs = append(includeDirs, "-I"+tok, "-I"+strings.TrimSuffix(tok, "/")+"/include")
+	}
+
 	var cliCflags []string
 	if extraCflags != "" {
 		cliCflags = append(cliCflags, strings.Fields(extraCflags)...)
@@ -1433,6 +1448,7 @@ func main() {
 	if extraCcflags != "" {
 		cliCflags = append(cliCflags, strings.Fields(extraCcflags)...)
 	}
+	cliCflags = append(cliCflags, includeDirs...)
 	var envCflagsList []string
 	if envCflags := os.Getenv("CFLAGS"); envCflags != "" {
 		envCflagsList = append(envCflagsList, strings.Fields(envCflags)...)

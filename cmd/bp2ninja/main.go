@@ -381,7 +381,7 @@ func printUsage(out io.Writer, argv0 string) {
 	fmt.Fprintf(out, "  -bootclasspath PATHS       Colon-delimited bootclasspath JAR paths (prepended to all classpaths)\n")
 	fmt.Fprintf(out, "  -prebuilt-jars PATHS       Colon-delimited directories or files containing prebuilt JARs\n")
 	fmt.Fprintf(out, "  -include BP                Comma- or colon-delimited Android.bp files/dirs whose modules join the graph\n")
-	fmt.Fprintf(out, "  -include-dir DIRS          Comma- or colon-delimited include roots for dependency headers (or via $DEPENDENCY_PATH)\n")
+	fmt.Fprintf(out, "  -include-dir DIRS          Comma- or colon-delimited roots searched for Android.bp (e.g. $DEPENDENCY_PATH)\n")
 	fmt.Fprintf(out, "  -extra-jars PATHS          Colon-delimited extra JAR files or directories to inject\n")
 	fmt.Fprintf(out, "  -android-jar PATH          Explicit path to SDK android.jar (or via $ANDROID_JAR)\n")
 	fmt.Fprintf(out, "  -javacflags FLAGS          Extra flags passed to javac compilation (or via $JAVACFLAGS)\n")
@@ -605,7 +605,7 @@ func main() {
 	flag.StringVar(&extraCflags, "cflags", "", "Extra C compiler flags (or via $CFLAGS / $CCFLAGS)")
 	flag.StringVar(&extraCcflags, "ccflags", "", "Alias for -cflags")
 	flag.Var(&includeBPs, "include", "Comma- or colon-delimited Android.bp files or directories whose modules join the graph")
-	flag.Var(&includeDirsFlag, "include-dir", "Comma- or colon-delimited include directories added as -I (e.g. \"$DEPENDENCY_PATH//:/,\")")
+	flag.Var(&includeDirsFlag, "include-dir", "Comma- or colon-delimited roots searched for Android.bp, e.g. \"$DEPENDENCY_PATH//:/,\"")
 	flag.StringVar(&extraCppflags, "cppflags", "", "Extra C++ flags (or via $CPPFLAGS / $CXXFLAGS)")
 	flag.StringVar(&extraCppflags, "cxxflags", "", "Alias for -cppflags")
 	flag.StringVar(&extraLdflags, "ldflags", "", "Extra linker flags (or via $LDFLAGS)")
@@ -1107,28 +1107,51 @@ func main() {
 	}
 
 	// Sort child files so parent directories are evaluated before deeper children
-	// -include: pull dependency Blueprint modules into the same graph so their
-	// exported static archives and shared libraries are buildable targets here.
+	// -include names Android.bp files (or the directories holding one) whose
+	// modules join this graph, so a dependency's exported static archives and
+	// shared libraries are buildable here without a prebuilt copy.
+	// -include-dir names search roots instead: every Android.bp under them is
+	// picked up. Neither touches the compiler command line.
+	addIncludedBp := func(bpPath string) {
+		fi, err := os.Stat(bpPath)
+		if err != nil || fi.IsDir() {
+			return
+		}
+		absInc, err := filepath.Abs(bpPath)
+		if err != nil || evaluatedFiles[absInc] {
+			return
+		}
+		// Not marked evaluated here: the loop below does that, and pre-marking
+		// would make it skip the very file just seeded.
+		childFiles = append(childFiles, childFile{
+			path:   bpPath,
+			relDir: filepath.Dir(bpPath),
+			depth:  0,
+		})
+	}
 	for _, inc := range includeBPs {
 		incPath := inc
 		if fi, err := os.Stat(incPath); err == nil && fi.IsDir() {
 			incPath = filepath.Join(incPath, "Android.bp")
 		}
-		fi, err := os.Stat(incPath)
-		if err != nil || fi.IsDir() {
+		if fi, err := os.Stat(incPath); err != nil || fi.IsDir() {
 			fmt.Fprintf(os.Stderr, "Warning: -include %s: no Android.bp found\n", inc)
 			continue
 		}
-		absInc, err := filepath.Abs(incPath)
-		if err != nil || evaluatedFiles[absInc] {
+		addIncludedBp(incPath)
+	}
+	for _, dir := range includeDirsFlag {
+		topBp := filepath.Join(dir, "Android.bp")
+		if fi, err := os.Stat(topBp); err == nil && !fi.IsDir() {
+			addIncludedBp(topBp)
 			continue
 		}
-		// Do not mark it evaluated here: the evaluation loop below does that, and
-		// pre-marking makes the loop skip the very file we just seeded.
-		childFiles = append(childFiles, childFile{
-			path:   incPath,
-			relDir: filepath.Dir(incPath),
-			depth:  0,
+		_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() || d.Name() != "Android.bp" {
+				return nil
+			}
+			addIncludedBp(path)
+			return nil
 		})
 	}
 
@@ -1459,13 +1482,6 @@ func main() {
 	opts.CachedSubninjas = cachedSubninjas
 
 	// Separate CLI flags and environment variables to enforce strict CLI search precedence
-	// -include-dir takes the directories a dependency exports its headers from
-	// (and each one's include/ subtree), so recipes no longer locate archives or
-	// symlink them into the build root. Typically: -include-dir "${DEPENDENCY_PATH//:/,}"
-	var includeDirs []string
-	for _, tok := range includeDirsFlag {
-		includeDirs = append(includeDirs, "-I"+tok, "-I"+strings.TrimSuffix(tok, "/")+"/include")
-	}
 
 	var cliCflags []string
 	if extraCflags != "" {
@@ -1474,7 +1490,6 @@ func main() {
 	if extraCcflags != "" {
 		cliCflags = append(cliCflags, strings.Fields(extraCcflags)...)
 	}
-	cliCflags = append(cliCflags, includeDirs...)
 	var envCflagsList []string
 	if envCflags := os.Getenv("CFLAGS"); envCflags != "" {
 		envCflagsList = append(envCflagsList, strings.Fields(envCflags)...)

@@ -80,7 +80,7 @@ func (g *Generator) WriteSisoConfig(w io.Writer) error {
 	}
 	b.WriteString("# APEX dev sysroots, one entry per consumed sysroot:\n")
 	b.WriteString("# {\"name\": \"apex-sysroot-inputs\", \"command_prefix\": \"clang\",\n")
-	b.WriteString("#  \"inputs\": [\"/apex/com.android.art/include\"]},\n")
+	b.WriteString("#  \"inputs\": [\"out/include/art\"]},\n")
 
 	_, err := io.WriteString(w, b.String())
 	return err

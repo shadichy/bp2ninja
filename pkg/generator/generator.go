@@ -2160,6 +2160,66 @@ func (g *Generator) libDir() string {
 // prefixMode reports whether -prefix selected a runtime install prefix whose
 // libsub receives rpath flags on link edges. Relative mode ("" default, "."
 // or "/") keeps the exact pre--prefix behavior (no rpath flags) instead.
+// extraPrebuiltIncludeRoots returns include roots derived from the configured
+// prebuilt library directory, replacing the old hardcoded merged-root lookup.
+func (g *Generator) extraPrebuiltIncludeRoots() []string {
+	if g.opts.PrebuiltLibDir == "" {
+		return nil
+	}
+	var roots []string
+	for _, cand := range []string{
+		filepath.Join(g.opts.PrebuiltLibDir, "include"),
+		filepath.Join(filepath.Dir(g.opts.PrebuiltLibDir), "include"),
+	} {
+		if fi, err := os.Stat(cand); err == nil && fi.IsDir() {
+			roots = append(roots, cand)
+		}
+	}
+	return dedup(roots)
+}
+
+// apexShareRoots returns the directories that can hold a dependency's share or
+// javalib payload, derived from the sysroot and prebuilt lib dirs.
+func (g *Generator) apexShareRoots() []string {
+	var roots []string
+	if g.opts.SysrootDir != "" {
+		roots = append(roots, g.opts.SysrootDir, filepath.Join(g.opts.SysrootDir, "share"))
+	}
+	if g.opts.PrebuiltLibDir != "" {
+		roots = append(roots,
+			g.opts.PrebuiltLibDir,
+			filepath.Join(filepath.Dir(g.opts.PrebuiltLibDir), "share"),
+		)
+	}
+	return dedup(roots)
+}
+
+// frameworkJarCandidates lists framework.jar locations under the configured
+// sysroot and prebuilt lib dirs.
+func (g *Generator) frameworkJarCandidates() []string {
+	var cands []string
+	add := func(root string) {
+		cands = append(cands,
+			filepath.Join(root, "share", "framework", "framework.jar"),
+			filepath.Join(root, "javalib", "framework.jar"),
+		)
+	}
+	if g.opts.SysrootDir != "" {
+		add(g.opts.SysrootDir)
+	}
+	if g.opts.PrebuiltLibDir != "" {
+		add(filepath.Dir(g.opts.PrebuiltLibDir))
+		add(g.opts.PrebuiltLibDir)
+	}
+	return dedup(cands)
+}
+
+// isApexScopedPath reports whether p lives in an APEX mount: either the system
+// merged root or a per-user scope below /.apex/mnt.
+func isApexScopedPath(p string) bool {
+	return strings.Contains(p, "/apex/") || strings.Contains(p, "/.apex/")
+}
+
 func (g *Generator) prefixMode() bool {
 	p := g.opts.Prefix
 	return p != "" && p != "." && p != "/"

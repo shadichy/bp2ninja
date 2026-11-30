@@ -143,7 +143,7 @@ Path to the \fBprocess-compat-config\fR executable. Can also be supplied via \fB
 Base Android ABI skip level threshold (corresponds to makeapex / apexm \fB\-\-skip\-abi\-level\fR).
 .TP
 .B \-disable\-skip\-abis
-Disable skipping base Android ABI libraries. Enforces authentic platform header precedence (\fI/apex/include\fR, \fI/apex/com.android.ext.framework.base/include\fR) and suppresses shadowing VNDK snapshot headers.
+Disable skipping base Android ABI libraries. Enforces authentic platform header precedence (the include roots derived from \fB\-prebuilt\-libs\fR and \fB\-sysroot\fR) and suppresses shadowing VNDK snapshot headers.
 
 .SS Java & Kotlin Toolchain Options
 .TP

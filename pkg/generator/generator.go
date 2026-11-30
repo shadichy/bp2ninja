@@ -2214,6 +2214,19 @@ func (g *Generator) frameworkJarCandidates() []string {
 	return dedup(cands)
 }
 
+// isVndkSnapshotPath reports whether p points inside a VNDK snapshot. The
+// marker has to be a whole path segment ("vndk", "vndk-sp", "vndk-core"),
+// otherwise a module directory such as include/vndksupport matches the bare
+// substring and its headers get dropped as if they were snapshots.
+func isVndkSnapshotPath(p string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(p), "/") {
+		if seg == "vndk" || strings.HasPrefix(seg, "vndk-") {
+			return true
+		}
+	}
+	return false
+}
+
 // isApexScopedPath reports whether p lives in an APEX mount: either the system
 // merged root or a per-user scope below /.apex/mnt.
 func isApexScopedPath(p string) bool {

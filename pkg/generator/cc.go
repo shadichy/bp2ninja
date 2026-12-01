@@ -2585,6 +2585,19 @@ func (g *Generator) resolveStaticLibPath(name string) string {
 		}
 	}
 
+	// -prebuilt-libs DIR points at a dependency payload that carries the archive
+	// (property_service, libbase, libasync_safe, ...). Soong links those
+	// libraries straight from the dependency tree, so an MRI input must resolve
+	// there instead of defaulting to a file nobody ever creates in out/lib64.
+	if g.opts.PrebuiltLibDir != "" {
+		for _, sub := range []string{"", archLibSub(g.opts.TargetArch), "lib64", "lib"} {
+			cand := filepath.Join(g.opts.PrebuiltLibDir, sub, libName+".a")
+			if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+				return cand
+			}
+		}
+	}
+
 	return filepath.Join(g.libDir(), libName+".a")
 }
 

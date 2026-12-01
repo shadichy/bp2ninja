@@ -1,6 +1,10 @@
 package generator
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 // API 37 declares libicu4x_bionic as a rust_library_rlib, so the graph produces
 // libicu4x_bionic.rlib while libc still lists it in whole_static_libs. An rlib is
@@ -29,5 +33,23 @@ func TestResolveStaticLibPathAcceptsRlib(t *testing.T) {
 	}}
 	if got := g.resolveStaticLibPath("libicu4x_bionic"); got != "lib/libicu4x_bionic.rlib" {
 		t.Errorf("resolveStaticLibPath = %q, want the rlib", got)
+	}
+}
+
+// A dependency payload passed with -prebuilt-libs carries the archive Soong would
+// link (property_service's libpropertyinfoparser.a, libbase.a, ...). The MRI input
+// must resolve there rather than to a path nothing creates in out/lib64.
+func TestResolveStaticLibPathUsesPrebuiltLibDir(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "lib64"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dir, "lib64", "libpropertyinfoparser.a")
+	if err := os.WriteFile(want, []byte("!<arch>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g := &Generator{opts: Options{PrebuiltLibDir: dir}}
+	if got := g.resolveStaticLibPath("libpropertyinfoparser"); got != want {
+		t.Errorf("resolveStaticLibPath = %q, want %q", got, want)
 	}
 }

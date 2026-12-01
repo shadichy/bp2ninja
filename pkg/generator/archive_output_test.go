@@ -74,3 +74,21 @@ func TestPrebuiltArchiveResolvesImportedPrebuilt(t *testing.T) {
 		t.Errorf("prebuiltArchive(missing) = %q, want empty", got)
 	}
 }
+
+// An APEX dependency payload is mounted under its package id, so the archive can
+// sit one level below the mount root: <mount>/<pkgid>/lib64/libX.a.
+func TestPrebuiltArchiveResolvesNestedPayload(t *testing.T) {
+	dir := t.TempDir()
+	nested := filepath.Join(dir, "x86_64.v2.com.android.property_service", "lib64")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(nested, "libpropertyinfoparser.a")
+	if err := os.WriteFile(want, []byte("!<arch>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g := &Generator{opts: Options{PrebuiltLibDir: dir}}
+	if got := g.prebuiltArchive("libpropertyinfoparser"); got != want {
+		t.Errorf("prebuiltArchive = %q, want %q", got, want)
+	}
+}

@@ -2538,11 +2538,19 @@ func (g *Generator) prebuiltArchive(name string) string {
 		if dir == "" {
 			continue
 		}
-		for _, sub := range []string{"", archLibSub(g.opts.TargetArch), "lib64", "lib"} {
-			for _, ext := range []string{".a", ".rlib"} {
-				cand := filepath.Join(dir, sub, libName+ext)
-				if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
-					return cand
+		// An APEX payload is mounted under its package id (<mount>/<pkgid>/lib64),
+		// so the archive can also sit one level below the mount root.
+		dirs := []string{dir}
+		if nested, err := filepath.Glob(filepath.Join(dir, "*")); err == nil {
+			dirs = append(dirs, nested...)
+		}
+		for _, base := range dirs {
+			for _, sub := range []string{"", archLibSub(g.opts.TargetArch), "lib64", "lib"} {
+				for _, ext := range []string{".a", ".rlib"} {
+					cand := filepath.Join(base, sub, libName+ext)
+					if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+						return cand
+					}
 				}
 			}
 		}

@@ -2589,9 +2589,13 @@ func (g *Generator) resolveStaticLibPath(name string) string {
 	// (property_service, libbase, libasync_safe, ...). Soong links those
 	// libraries straight from the dependency tree, so an MRI input must resolve
 	// there instead of defaulting to a file nobody ever creates in out/lib64.
-	if g.opts.PrebuiltLibDir != "" {
+	// -prebuilt-libs may name several payloads, separated like a PATH list.
+	for _, dir := range filepath.SplitList(g.opts.PrebuiltLibDir) {
+		if dir == "" {
+			continue
+		}
 		for _, sub := range []string{"", archLibSub(g.opts.TargetArch), "lib64", "lib"} {
-			cand := filepath.Join(g.opts.PrebuiltLibDir, sub, libName+".a")
+			cand := filepath.Join(dir, sub, libName+".a")
 			if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
 				return cand
 			}

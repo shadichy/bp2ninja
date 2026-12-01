@@ -2534,12 +2534,25 @@ func (g *Generator) buildMRICommand(output string, objects []string, archives []
 	return fmt.Sprintf("rm -f %s && printf '%s\\n' | %s -M", output, script, arTool)
 }
 
-func (g *Generator) resolveStaticLibPath(name string) string {
-	if outs, ok := g.moduleOutputs[name]; ok {
+// pickArchiveOutput returns the archive a module contributes to an MRI script.
+// A Rust library target produces an .rlib, which is an ar archive too, so it can
+// be handed to ADDLIB exactly like a .a (API 37's libicu4x_bionic is an rlib
+// while libc still lists it in whole_static_libs).
+func pickArchiveOutput(outs []string) string {
+	for _, suffix := range []string{".a", ".rlib"} {
 		for _, o := range outs {
-			if strings.HasSuffix(o, ".a") {
+			if strings.HasSuffix(o, suffix) {
 				return o
 			}
+		}
+	}
+	return ""
+}
+
+func (g *Generator) resolveStaticLibPath(name string) string {
+	if outs, ok := g.moduleOutputs[name]; ok {
+		if o := pickArchiveOutput(outs); o != "" {
+			return o
 		}
 	}
 	// A Soong label ("//external/llvm-libc:llvmlibc") names a module, not a
@@ -2548,10 +2561,8 @@ func (g *Generator) resolveStaticLibPath(name string) string {
 	if i := strings.LastIndex(name, ":"); i >= 0 {
 		name = name[i+1:]
 		if outs, ok := g.moduleOutputs[name]; ok {
-			for _, o := range outs {
-				if strings.HasSuffix(o, ".a") {
-					return o
-				}
+			if o := pickArchiveOutput(outs); o != "" {
+				return o
 			}
 		}
 	}

@@ -408,6 +408,14 @@ func (g *Generator) generateCcLibrary(mod *eval.EvaluatedModule) ([]string, erro
 			var archiveInputs []string
 			for _, wl := range wholeLibs {
 				archivePath := g.resolveStaticLibPath(wl)
+				// A module imported through -bp may be a cc_prebuilt_library_static
+				// whose srcs live in the dependency payload; the graph then names an
+				// out/lib64 path that no rule ever writes. Use the payload archive.
+				if _, statErr := os.Stat(archivePath); statErr != nil {
+					if alt := g.prebuiltArchive(wl); alt != "" {
+						archivePath = alt
+					}
+				}
 				if g.opts.AllowMissingDeps {
 					g.emitPhonyIfNeeded(archivePath)
 				}
@@ -2514,6 +2522,29 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 	ldflags = append(ldflags, userLdOther...)
 
 	return dedup(ldflags), libs
+}
+
+// prebuiltArchive returns an archive for name found in one of the -prebuilt-libs
+// payloads, for members whose graph output is never produced (imported prebuilts).
+func (g *Generator) prebuiltArchive(name string) string {
+	libName := name
+	if !strings.HasPrefix(libName, "lib") {
+		libName = "lib" + libName
+	}
+	for _, dir := range filepath.SplitList(g.opts.PrebuiltLibDir) {
+		if dir == "" {
+			continue
+		}
+		for _, sub := range []string{"", archLibSub(g.opts.TargetArch), "lib64", "lib"} {
+			for _, ext := range []string{".a", ".rlib"} {
+				cand := filepath.Join(dir, sub, libName+ext)
+				if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+					return cand
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func (g *Generator) buildMRICommand(output string, objects []string, archives []string) string {

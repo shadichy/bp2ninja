@@ -53,3 +53,24 @@ func TestResolveStaticLibPathUsesPrebuiltLibDir(t *testing.T) {
 		t.Errorf("resolveStaticLibPath = %q, want %q", got, want)
 	}
 }
+
+// A module imported through -bp can be a cc_prebuilt_library_static whose srcs
+// live in the dependency payload: the graph output is never written, so the MRI
+// member has to be taken from the payload archive instead.
+func TestPrebuiltArchiveResolvesImportedPrebuilt(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "lib64"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dir, "lib64", "libpropertyinfoparser.a")
+	if err := os.WriteFile(want, []byte("!<arch>\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g := &Generator{opts: Options{PrebuiltLibDir: dir}}
+	if got := g.prebuiltArchive("libpropertyinfoparser"); got != want {
+		t.Errorf("prebuiltArchive = %q, want %q", got, want)
+	}
+	if got := g.prebuiltArchive("libnothere"); got != "" {
+		t.Errorf("prebuiltArchive(missing) = %q, want empty", got)
+	}
+}

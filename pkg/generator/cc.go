@@ -412,7 +412,10 @@ func (g *Generator) generateCcLibrary(mod *eval.EvaluatedModule) ([]string, erro
 				// whose srcs live in the dependency payload; the graph then names an
 				// out/lib64 path that no rule ever writes. Use the payload archive.
 				if _, statErr := os.Stat(archivePath); statErr != nil {
-					if alt := g.prebuiltArchive(wl); alt != "" {
+					alt := g.prebuiltArchive(wl)
+					fmt.Fprintf(os.Stderr, "[bp2ninja] whole_static_libs %s: graph output missing, prebuilt=%q dirs=%q\n",
+						wl, alt, g.opts.PrebuiltLibDir)
+					if alt != "" {
 						archivePath = alt
 					}
 				}

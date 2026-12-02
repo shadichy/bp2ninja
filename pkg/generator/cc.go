@@ -415,8 +415,7 @@ func (g *Generator) generateCcLibrary(mod *eval.EvaluatedModule) ([]string, erro
 					alt := g.prebuiltArchive(wl)
 					if alt != "" {
 						archivePath = alt
-					} else if _, known := g.moduleOutputs[strings.TrimPrefix(wl, "lib")]; known ||
-						g.isKnownModule(wl) {
+					} else if g.moduleHasNoOutputs(wl) {
 						// A module that exists but declares no sources (android17's
 						// libbionic_panic_abort is one) has no archive edge at all.
 						// Its correct representation is an empty archive.
@@ -2579,6 +2578,22 @@ func (g *Generator) isKnownModule(name string) bool {
 	}
 	if _, ok := g.moduleOutputs["lib"+name]; ok {
 		return true
+	}
+	return false
+}
+
+// moduleHasNoOutputs reports whether the graph knows the module but gives it no
+// outputs at all (a source-less static library). Only then is an empty archive
+// the correct representation; a module that does produce an archive must never be
+// silently replaced by one.
+func (g *Generator) moduleHasNoOutputs(name string) bool {
+	if i := strings.LastIndex(name, ":"); i >= 0 {
+		name = name[i+1:]
+	}
+	for _, key := range []string{name, "lib" + name} {
+		if outs, ok := g.moduleOutputs[key]; ok {
+			return len(outs) == 0
+		}
 	}
 	return false
 }

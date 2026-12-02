@@ -413,10 +413,20 @@ func (g *Generator) generateCcLibrary(mod *eval.EvaluatedModule) ([]string, erro
 				// out/lib64 path that no rule ever writes. Use the payload archive.
 				if _, statErr := os.Stat(archivePath); statErr != nil {
 					alt := g.prebuiltArchive(wl)
-					fmt.Fprintf(os.Stderr, "[bp2ninja] whole_static_libs %s: graph output missing, prebuilt=%q dirs=%q\n",
-						wl, alt, g.opts.PrebuiltLibDir)
 					if alt != "" {
 						archivePath = alt
+					} else if _, known := g.moduleOutputs[strings.TrimPrefix(wl, "lib")]; known ||
+						g.isKnownModule(wl) {
+						// A module that exists but declares no sources (android17's
+						// libbionic_panic_abort is one) has no archive edge at all.
+						// Its correct representation is an empty archive.
+						if err := os.MkdirAll(filepath.Dir(archivePath), 0o755); err == nil {
+							_ = os.WriteFile(archivePath, []byte("!<arch>\n"), 0o644)
+							fmt.Fprintf(os.Stderr, "[bp2ninja] whole_static_libs %s: emitted an empty archive\n", wl)
+						}
+					} else {
+						fmt.Fprintf(os.Stderr, "[bp2ninja] whole_static_libs %s: graph output missing, prebuilt=%q dirs=%q\n",
+							wl, alt, g.opts.PrebuiltLibDir)
 					}
 				}
 				if g.opts.AllowMissingDeps {
@@ -2556,6 +2566,21 @@ func (g *Generator) prebuiltArchive(name string) string {
 		}
 	}
 	return ""
+}
+
+// isKnownModule reports whether name maps to a module the graph knows about, even
+// when that module produces no archive of its own.
+func (g *Generator) isKnownModule(name string) bool {
+	if i := strings.LastIndex(name, ":"); i >= 0 {
+		name = name[i+1:]
+	}
+	if _, ok := g.moduleOutputs[name]; ok {
+		return true
+	}
+	if _, ok := g.moduleOutputs["lib"+name]; ok {
+		return true
+	}
+	return false
 }
 
 func (g *Generator) buildMRICommand(output string, objects []string, archives []string) string {

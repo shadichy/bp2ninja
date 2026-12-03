@@ -867,6 +867,39 @@ func TestNestedFilegroupRecursiveResolution(t *testing.T) {
 	}
 }
 
+func TestDeferredPhonyDoesNotShadowRealTarget(t *testing.T) {
+	var buf bytes.Buffer
+	nw := ninja.NewWriter(&buf)
+	opts := DefaultOptions(".", "out")
+	opts.AllowMissingDeps = true
+	gen := New(opts, nw, nil)
+
+	const target = "out/lib64/libtarget.a"
+	const missing = "out/lib64/libmissing.a"
+	gen.emitPhonyIfNeeded(target)
+	gen.emitPhonyIfNeeded(missing)
+	if err := nw.Build(ninja.BuildEdge{Outputs: []string{target}, Rule: "archive_static"}); err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+	if err := gen.flushPendingPhonies(nw); err != nil {
+		t.Fatalf("flushPendingPhonies failed: %v", err)
+	}
+	if err := nw.Flush(); err != nil {
+		t.Fatalf("Flush failed: %v", err)
+	}
+
+	content := buf.String()
+	if !strings.Contains(content, "build "+target+": archive_static") {
+		t.Errorf("Expected real target to survive deferred phony, got:\n%s", content)
+	}
+	if strings.Contains(content, "build "+target+": phony") {
+		t.Errorf("Expected no phony rule for shadowed target, got:\n%s", content)
+	}
+	if !strings.Contains(content, "build "+missing+": phony") {
+		t.Errorf("Expected phony rule for unresolved target, got:\n%s", content)
+	}
+}
+
 func TestCcLibraryPhonyWhenZeroObjsAndAllowMissingDeps(t *testing.T) {
 	var buf bytes.Buffer
 	nw := ninja.NewWriter(&buf)

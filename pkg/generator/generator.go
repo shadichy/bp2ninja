@@ -177,6 +177,7 @@ type Generator struct {
 	aidlLibraries    map[string]*aidlLibraryInfo
 	filegroups       map[string][]string
 	emittedPhonies   map[string]bool
+	pendingPhonies   []pendingPhony
 	topDirModules    map[string]string
 	protoHeaders     map[string][]string
 	aconfigHeaders   map[string][]string
@@ -309,6 +310,11 @@ func (g *Generator) GetTopDirModules() map[string]string {
 	return g.topDirModules
 }
 
+type pendingPhony struct {
+	w      *ninja.Writer
+	target string
+}
+
 func (g *Generator) emitPhonyIfNeeded(target string) {
 	if !g.opts.AllowMissingDeps || target == "" {
 		return
@@ -317,10 +323,28 @@ func (g *Generator) emitPhonyIfNeeded(target string) {
 		return
 	}
 	g.emittedPhonies[target] = true
-	_ = g.nw.Build(ninja.BuildEdge{
-		Outputs: []string{target},
-		Rule:    "phony",
-	})
+	g.pendingPhonies = append(g.pendingPhonies, pendingPhony{w: g.nw, target: target})
+}
+
+func (g *Generator) flushPendingPhonies(w *ninja.Writer) error {
+	var pending []pendingPhony
+	for _, p := range g.pendingPhonies {
+		if p.w != w {
+			pending = append(pending, p)
+			continue
+		}
+		if w.IsTargetDefined(p.target) {
+			continue
+		}
+		if err := w.Build(ninja.BuildEdge{
+			Outputs: []string{p.target},
+			Rule:    "phony",
+		}); err != nil {
+			return err
+		}
+	}
+	g.pendingPhonies = pending
+	return nil
 }
 
 func parseTaggedLabel(label string) (string, string) {
@@ -1087,6 +1111,15 @@ func (g *Generator) Generate(modules []*eval.EvaluatedModule) error {
 			g.emitPhonyIfNeeded(in)
 		}
 		g.nw = savedNw
+	}
+
+	if err := g.flushPendingPhonies(g.nw); err != nil {
+		return fmt.Errorf("failed to emit phony targets: %w", err)
+	}
+	if g.opts.EnableTests && g.testNw != nil {
+		if err := g.flushPendingPhonies(g.testNw); err != nil {
+			return fmt.Errorf("failed to emit test phony targets: %w", err)
+		}
 	}
 
 	defaultTargets := rootTargets

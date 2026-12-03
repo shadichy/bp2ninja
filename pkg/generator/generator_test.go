@@ -867,14 +867,22 @@ func TestNestedFilegroupRecursiveResolution(t *testing.T) {
 	}
 }
 
-func TestCcLibraryPhonyWhenZeroObjsAndAllowMissingDeps(t *testing.T) {
+func TestCcLibraryEmptyArchiveWhenZeroObjsAndAllowMissingDeps(t *testing.T) {
+	testCcLibraryEmptyArchive(t, true)
+}
+
+func TestCcLibraryEmptyArchiveWhenZeroObjsWithoutAllowMissingDeps(t *testing.T) {
+	testCcLibraryEmptyArchive(t, false)
+}
+
+func testCcLibraryEmptyArchive(t *testing.T, allowMissingDeps bool) {
+	t.Helper()
 	var buf bytes.Buffer
 	nw := ninja.NewWriter(&buf)
 	opts := DefaultOptions(".", "out")
-	opts.AllowMissingDeps = true
+	opts.AllowMissingDeps = allowMissingDeps
 	gen := New(opts, nw, nil)
 
-	// Library with no C/C++ sources (0 C/C++ objects)
 	emptyLib := &eval.EvaluatedModule{
 		Type: "cc_library_static",
 		Name: "libempty_only",
@@ -889,8 +897,11 @@ func TestCcLibraryPhonyWhenZeroObjsAndAllowMissingDeps(t *testing.T) {
 	}
 
 	content := buf.String()
-	if !strings.Contains(content, "build out/lib64/libempty_only.a: phony") {
-		t.Errorf("Expected phony rule for out/lib64/libempty_only.a, got:\n%s", content)
+	if !strings.Contains(content, "build out/lib64/libempty_only.a: archive_static\n") {
+		t.Errorf("Expected empty archive rule for out/lib64/libempty_only.a, got:\n%s", content)
+	}
+	if strings.Contains(content, "build out/lib64/libempty_only.a: phony") {
+		t.Errorf("Expected no phony rule for out/lib64/libempty_only.a, got:\n%s", content)
 	}
 }
 

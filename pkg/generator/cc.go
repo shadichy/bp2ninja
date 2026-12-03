@@ -485,12 +485,23 @@ func (g *Generator) generateCcLibrary(mod *eval.EvaluatedModule) ([]string, erro
 				}
 				targets = append(targets, aliasTarget)
 			}
-		} else if g.opts.AllowMissingDeps {
-			g.emitPhonyIfNeeded(staticTarget)
+		} else {
+			if err := g.nw.Build(ninja.BuildEdge{
+				Outputs: []string{staticTarget},
+				Rule:    "archive_static",
+			}); err != nil {
+				return nil, err
+			}
 			targets = append(targets, staticTarget)
 			if libBaseName != mod.Name {
 				aliasTarget := filepath.Join(g.libDir(), mod.Name+".a")
-				g.emitPhonyIfNeeded(aliasTarget)
+				if err := g.nw.Build(ninja.BuildEdge{
+					Outputs: []string{aliasTarget},
+					Rule:    "copy",
+					Inputs:  []string{staticTarget},
+				}); err != nil {
+					return nil, err
+				}
 				targets = append(targets, aliasTarget)
 			}
 		}

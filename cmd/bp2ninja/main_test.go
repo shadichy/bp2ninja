@@ -295,3 +295,43 @@ func TestResolveCommandTool(t *testing.T) {
 		t.Errorf("expected default tool name 'nonexistent-tool-xyz', got %q", res)
 	}
 }
+
+func TestTargetSysrootAndDepRootsResolution(t *testing.T) {
+	tmpDir := t.TempDir()
+	depRuntime := filepath.Join(tmpDir, "com.android.runtime.dev")
+	depLibcxx := filepath.Join(tmpDir, "ext.libcxx.dev")
+	for _, d := range []string{
+		filepath.Join(depRuntime, "lib64"),
+		filepath.Join(depRuntime, "include"),
+		filepath.Join(depLibcxx, "usr", "include", "c++", "v1"),
+	} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(depRuntime, "lib64", "crtbegin_so.o"), []byte{}, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	resolvedSysroot, finalDepRoots := resolveTargetSysrootAndDepRoots(
+		false, false, "", []string{depRuntime}, "", depLibcxx, "x86_64",
+	)
+	if resolvedSysroot != depRuntime {
+		t.Errorf("expected auto-detected bionic sysroot %q, got %q", depRuntime, resolvedSysroot)
+	}
+	if len(finalDepRoots) != 2 {
+		t.Errorf("expected deduplicated 2 DepRoots, got %#v", finalDepRoots)
+	}
+
+	staleApexResolved, _ := resolveTargetSysrootAndDepRoots(
+		false, false, "/apex/", []string{depRuntime}, "", depLibcxx, "x86_64",
+	)
+	if staleApexResolved != depRuntime {
+		t.Errorf("expected stale /apex/ sysroot to fall back to %q from DEPENDENCY_PATH, got %q", depRuntime, staleApexResolved)
+	}
+
+	hostSysroot, hostDeps := resolveTargetSysrootAndDepRoots(true, false, depRuntime, []string{depRuntime}, depRuntime, depLibcxx, "x86_64")
+	if hostSysroot != "" || len(hostDeps) != 0 {
+		t.Errorf("expected host resolution to clear sysroot and depRoots, got %q / %#v", hostSysroot, hostDeps)
+	}
+}

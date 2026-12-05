@@ -86,6 +86,7 @@ type Options struct {
 	// Platform sysroot and ABI controls
 	SkipAbiLevel    int      // Skip base ABI libraries at or below this level
 	DisableSkipAbis bool     // Disable skipping base ABI libraries (force APEX resolution)
+	DepRoots        []string // External dependency mount / sysroot roots (e.g. from DEPENDENCY_PATH / extra -bp)
 	JavaEncoding    string   // Default Java source encoding (default: UTF-8)
 	JavaVersion     string   // Target Java language/bytecode version (e.g. "8", "11", "17")
 	ExtraJavacflags []string // Extra flags passed to javac compilation (or via $JAVACFLAGS)
@@ -2160,42 +2161,145 @@ func (g *Generator) libDir() string {
 // prefixMode reports whether -prefix selected a runtime install prefix whose
 // libsub receives rpath flags on link edges. Relative mode ("" default, "."
 // or "/") keeps the exact pre--prefix behavior (no rpath flags) instead.
-// extraPrebuiltIncludeRoots returns include roots derived from the configured
-// prebuilt library directory, replacing the old hardcoded merged-root lookup.
-func (g *Generator) extraPrebuiltIncludeRoots() []string {
+// prebuiltLibDirs splits PrebuiltLibDir using the OS path list separator (':' on Linux).
+func (g *Generator) prebuiltLibDirs() []string {
 	if g.opts.PrebuiltLibDir == "" {
 		return nil
 	}
+	var dirs []string
+	for _, d := range filepath.SplitList(g.opts.PrebuiltLibDir) {
+		d = strings.TrimSpace(d)
+		if d != "" {
+			dirs = append(dirs, filepath.Clean(d))
+		}
+	}
+	return dedup(dirs)
+}
+
+// depIncludeRoots returns existing <dep>/include directories across DepRoots.
+func (g *Generator) depIncludeRoots() []string {
 	var roots []string
-	for _, cand := range []string{
-		filepath.Join(g.opts.PrebuiltLibDir, "include"),
-		filepath.Join(filepath.Dir(g.opts.PrebuiltLibDir), "include"),
-	} {
-		if fi, err := os.Stat(cand); err == nil && fi.IsDir() {
-			roots = append(roots, cand)
+	for _, dep := range g.opts.DepRoots {
+		if dep == "" {
+			continue
+		}
+		inc := filepath.Join(dep, "include")
+		if fi, err := os.Stat(inc); err == nil && fi.IsDir() {
+			roots = append(roots, inc)
 		}
 	}
 	return dedup(roots)
 }
 
+// depLibDirs returns existing library directories (<dep>/<archLibSub>, lib64, lib) across DepRoots.
+func (g *Generator) depLibDirs() []string {
+	var dirs []string
+	subs := dedup([]string{archLibSub(g.opts.TargetArch), "lib64", "lib"})
+	for _, dep := range g.opts.DepRoots {
+		if dep == "" {
+			continue
+		}
+		for _, sub := range subs {
+			cand := filepath.Join(dep, sub)
+			if fi, err := os.Stat(cand); err == nil && fi.IsDir() {
+				dirs = append(dirs, cand)
+			}
+		}
+	}
+	return dedup(dirs)
+}
+
+// platformCxxIncludeDirs discovers authentic platform libc++ header roots
+// (<root>/include/c++/v1 or <root>/usr/include/c++/v1) for non-NDK target C++ builds.
+func (g *Generator) platformCxxIncludeDirs() []string {
+	var dirs []string
+	checkRoot := func(root string) {
+		if root == "" {
+			return
+		}
+		for _, rel := range []string{
+			filepath.Join("include", "c++", "v1"),
+			filepath.Join("usr", "include", "c++", "v1"),
+		} {
+			cand := filepath.Join(root, rel)
+			if fi, err := os.Stat(cand); err == nil && fi.IsDir() {
+				dirs = append(dirs, cand)
+			}
+		}
+	}
+	checkRoot(g.opts.SysrootDir)
+	for _, libDir := range g.prebuiltLibDirs() {
+		checkRoot(libDir)
+		checkRoot(filepath.Dir(libDir))
+	}
+	for _, dep := range g.opts.DepRoots {
+		checkRoot(dep)
+	}
+	var modNames []string
+	for name := range g.moduleMap {
+		modNames = append(modNames, name)
+	}
+	sort.Strings(modNames)
+	cxxSuffix := filepath.Join("c++", "v1")
+	for _, name := range modNames {
+		mod := g.moduleMap[name]
+		for _, inc := range mod.GetAllStringList("export_include_dirs") {
+			p := filepath.Clean(inc)
+			if p != cxxSuffix && !strings.HasSuffix(p, string(filepath.Separator)+cxxSuffix) {
+				continue
+			}
+			if !filepath.IsAbs(p) && mod.Dir != "" && mod.Dir != "." {
+				p = filepath.Join(mod.Dir, p)
+			}
+			if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+				dirs = append(dirs, p)
+			}
+		}
+	}
+	return dedup(dirs)
+}
+
+// extraPrebuiltIncludeRoots returns include roots derived from the configured
+// prebuilt library directories and dependency roots, replacing the old hardcoded merged-root lookup.
+func (g *Generator) extraPrebuiltIncludeRoots() []string {
+	var roots []string
+	for _, libDir := range g.prebuiltLibDirs() {
+		for _, cand := range []string{
+			filepath.Join(libDir, "include"),
+			filepath.Join(filepath.Dir(libDir), "include"),
+		} {
+			if fi, err := os.Stat(cand); err == nil && fi.IsDir() {
+				roots = append(roots, cand)
+			}
+		}
+	}
+	roots = append(roots, g.depIncludeRoots()...)
+	return dedup(roots)
+}
+
 // apexShareRoots returns the directories that can hold a dependency's share or
-// javalib payload, derived from the sysroot and prebuilt lib dirs.
+// javalib payload, derived from the sysroot, prebuilt lib dirs, and dependency roots.
 func (g *Generator) apexShareRoots() []string {
 	var roots []string
 	if g.opts.SysrootDir != "" {
 		roots = append(roots, g.opts.SysrootDir, filepath.Join(g.opts.SysrootDir, "share"))
 	}
-	if g.opts.PrebuiltLibDir != "" {
+	for _, libDir := range g.prebuiltLibDirs() {
 		roots = append(roots,
-			g.opts.PrebuiltLibDir,
-			filepath.Join(filepath.Dir(g.opts.PrebuiltLibDir), "share"),
+			libDir,
+			filepath.Join(filepath.Dir(libDir), "share"),
 		)
+	}
+	for _, dep := range g.opts.DepRoots {
+		if dep != "" {
+			roots = append(roots, dep, filepath.Join(dep, "share"))
+		}
 	}
 	return dedup(roots)
 }
 
 // frameworkJarCandidates lists framework.jar locations under the configured
-// sysroot and prebuilt lib dirs.
+// sysroot, prebuilt lib dirs, and dependency roots.
 func (g *Generator) frameworkJarCandidates() []string {
 	var cands []string
 	add := func(root string) {
@@ -2207,9 +2311,14 @@ func (g *Generator) frameworkJarCandidates() []string {
 	if g.opts.SysrootDir != "" {
 		add(g.opts.SysrootDir)
 	}
-	if g.opts.PrebuiltLibDir != "" {
-		add(filepath.Dir(g.opts.PrebuiltLibDir))
-		add(g.opts.PrebuiltLibDir)
+	for _, libDir := range g.prebuiltLibDirs() {
+		add(filepath.Dir(libDir))
+		add(libDir)
+	}
+	for _, dep := range g.opts.DepRoots {
+		if dep != "" {
+			add(dep)
+		}
 	}
 	return dedup(cands)
 }
@@ -2231,6 +2340,37 @@ func isVndkSnapshotPath(p string) bool {
 // merged root or a per-user scope below /.apex/mnt.
 func isApexScopedPath(p string) bool {
 	return strings.Contains(p, "/apex/") || strings.Contains(p, "/.apex/")
+}
+
+// isDepOrApexScopedPath reports whether flag/path p resolves inside an APEX
+// mount, configured SysrootDir, or DEPENDENCY_PATH mount root.
+func (g *Generator) isDepOrApexScopedPath(p string) bool {
+	if isApexScopedPath(p) {
+		return true
+	}
+	trimmed := strings.TrimPrefix(p, "-isystem")
+	trimmed = strings.TrimPrefix(trimmed, "-idirafter")
+	trimmed = strings.TrimPrefix(trimmed, "-I")
+	trimmed = filepath.Clean(strings.TrimSpace(trimmed))
+	if trimmed == "" || trimmed == "." {
+		return false
+	}
+	hasPrefixRoot := func(root string) bool {
+		if root == "" {
+			return false
+		}
+		cleanRoot := filepath.Clean(root)
+		return trimmed == cleanRoot || strings.HasPrefix(trimmed, cleanRoot+string(filepath.Separator))
+	}
+	if hasPrefixRoot(g.opts.SysrootDir) {
+		return true
+	}
+	for _, dep := range g.opts.DepRoots {
+		if hasPrefixRoot(dep) {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *Generator) prefixMode() bool {

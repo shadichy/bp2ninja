@@ -559,6 +559,19 @@ func (g *Generator) compileCcSourcesWithSuffix(mod *eval.EvaluatedModule, suffix
 	bpCppflags := stripIncludeFlags(mod.GetStringList("cppflags"))
 	conlyflags := dedup(mod.GetStringList("conlyflags"))
 
+	// User explicit flags (prioritized over generated flags)
+	userCflags := stripIncludeFlags(g.opts.CliCflags)
+	userCppflags := stripIncludeFlags(g.opts.CliCppflags)
+	userAsflags := g.opts.CliAsflags
+	if len(userCflags) == 0 && len(userCppflags) == 0 && len(g.opts.EnvCflags) == 0 && len(g.opts.EnvCppflags) == 0 {
+		userCflags = stripIncludeFlags(g.opts.ExtraCflags)
+		userCppflags = stripIncludeFlags(g.opts.ExtraCppflags)
+		userAsflags = g.opts.ExtraAsflags
+	}
+	envCflags := stripIncludeFlags(g.opts.EnvCflags)
+	envCppflags := stripIncludeFlags(g.opts.EnvCppflags)
+	envAsflags := g.opts.EnvAsflags
+
 	var stdCppflags []string
 	if g.isHostModule(mod) && g.opts.ClangCxxPath != "" {
 		clangHostLib := filepath.Join(filepath.Dir(filepath.Dir(g.opts.ClangCxxPath)), "lib", "x86_64-unknown-linux-gnu")
@@ -567,6 +580,21 @@ func (g *Generator) compileCcSourcesWithSuffix(mod *eval.EvaluatedModule, suffix
 			// during compilation and -Werror makes that fatal, so the pair is
 			// emitted together rather than dropping the flag a link may need.
 			stdCppflags = append(stdCppflags, "-stdlib=libc++", "-Wno-unused-command-line-argument")
+		}
+	}
+	if !g.isHostModule(mod) {
+		hasRttiFlag := hasAnyFlag([]string{"-fno-rtti", "-frtti"}, bpCppflags, userCppflags, envCppflags, bpCflags, userCflags, envCflags)
+		if !hasRttiFlag {
+			if mod.GetBool("rtti") {
+				stdCppflags = append(stdCppflags, "-frtti")
+			} else {
+				stdCppflags = append(stdCppflags, "-fno-rtti")
+			}
+		}
+		if g.opts.NDKDir == "" && mod.GetString("stl") != "none" && len(g.platformCxxIncludeDirs()) > 0 {
+			if !hasAnyFlag([]string{"-nostdinc", "-nostdinc++"}, bpCppflags, userCppflags, envCppflags, bpCflags, userCflags, envCflags) {
+				stdCppflags = append(stdCppflags, "-nostdinc++")
+			}
 		}
 	}
 
@@ -581,19 +609,6 @@ func (g *Generator) compileCcSourcesWithSuffix(mod *eval.EvaluatedModule, suffix
 			stdCppflags = append(stdCppflags, "-std="+cppStd)
 		}
 	}
-
-	// User explicit flags (prioritized over generated flags)
-	userCflags := stripIncludeFlags(g.opts.CliCflags)
-	userCppflags := stripIncludeFlags(g.opts.CliCppflags)
-	userAsflags := g.opts.CliAsflags
-	if len(userCflags) == 0 && len(userCppflags) == 0 && len(g.opts.EnvCflags) == 0 && len(g.opts.EnvCppflags) == 0 {
-		userCflags = stripIncludeFlags(g.opts.ExtraCflags)
-		userCppflags = stripIncludeFlags(g.opts.ExtraCppflags)
-		userAsflags = g.opts.ExtraAsflags
-	}
-	envCflags := stripIncludeFlags(g.opts.EnvCflags)
-	envCppflags := stripIncludeFlags(g.opts.EnvCppflags)
-	envAsflags := g.opts.EnvAsflags
 
 	// Base flags: blueprint flags + archFlags + standard flags + ambient env flags
 	baseCflags := append([]string{}, bpCflags...)
@@ -1334,6 +1349,11 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 	var idirafterIncs []string
 
 	if !g.isHostModule(mod) {
+		if cxxMode && g.opts.NDKDir == "" && mod.GetString("stl") != "none" {
+			for _, cxxInc := range g.platformCxxIncludeDirs() {
+				tier1 = append(tier1, "-isystem", cxxInc)
+			}
+		}
 		for _, inc := range g.extraPrebuiltIncludeRoots() {
 			if cxxMode {
 				idirafterIncs = append(idirafterIncs, "-idirafter", inc)
@@ -1346,6 +1366,10 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 			if !cxxMode {
 				if fi, err := os.Stat(sysInc); (err == nil && fi.IsDir()) || g.opts.AllowMissingDeps {
 					tier1 = append(tier1, "-I"+sysInc)
+				}
+			} else if g.opts.NDKDir == "" {
+				if fi, err := os.Stat(sysInc); err == nil && fi.IsDir() {
+					idirafterIncs = append(idirafterIncs, "-idirafter", sysInc)
 				}
 			}
 		}
@@ -1411,8 +1435,8 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 	// Classify ambient environment includes from EnvCflags and EnvCppflags
 	for _, flag := range append(g.opts.EnvCflags, g.opts.EnvCppflags...) {
 		if strings.HasPrefix(flag, "-I") || strings.HasPrefix(flag, "-isystem") {
-			if isApexScopedPath(flag) {
-				// Any /apex/ path from ambient environment (e.g. CFLAGS/CXXFLAGS exported by makeapex)
+			if g.isDepOrApexScopedPath(flag) {
+				// Any /apex/ or DEPENDENCY_PATH path from ambient environment (e.g. CFLAGS/CXXFLAGS exported by makeapex)
 				// is strictly fallback (Tier 1) so it never shadows local source headers.
 				tier1 = append(tier1, flag)
 			} else if isVndkSnapshotPath(flag) {
@@ -1427,7 +1451,7 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 
 	// Classify module includes, generated headers, and include_dirs into tiers
 	for _, inc := range incs {
-		if isApexScopedPath(inc) {
+		if g.isDepOrApexScopedPath(inc) {
 			tier1 = append(tier1, inc)
 		} else if isVndkSnapshotPath(inc) {
 			if g.opts.Vndk {
@@ -1440,7 +1464,7 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 
 	for _, flag := range append(mod.GetStringList("cflags"), mod.GetStringList("cppflags")...) {
 		if strings.HasPrefix(flag, "-I") || strings.HasPrefix(flag, "-isystem") {
-			if isApexScopedPath(flag) {
+			if g.isDepOrApexScopedPath(flag) {
 				tier1 = append(tier1, flag)
 			} else if isVndkSnapshotPath(flag) {
 				if g.opts.Vndk {
@@ -1522,10 +1546,10 @@ func (g *Generator) resolveIncludeDirs(mod *eval.EvaluatedModule, isCpp ...bool)
 		tier4 = append(tier4, g.discoverVndkIncludes()...)
 	}
 
-	// Filter Tier 4 VNDK snapshot includes if APEX platform headers are present in tier1 or tier2
+	// Filter Tier 4 VNDK snapshot includes if APEX or DEPENDENCY_PATH platform headers are present in tier1 or tier2
 	hasApexHeaders := false
 	for _, inc := range append(tier1, tier2...) {
-		if isApexScopedPath(inc) {
+		if g.isDepOrApexScopedPath(inc) {
 			hasApexHeaders = true
 			break
 		}
@@ -2004,10 +2028,19 @@ func (g *Generator) getModuleTargetOutputs(lib string, preferExt string) []strin
 	}
 
 	// Authentic platform sysroot CRT objects and prebuilts fallback
-	if g.opts.SysrootDir != "" && (preferExt == ".o" || strings.HasSuffix(lib, ".o") || strings.HasPrefix(lib, "crt")) {
+	if preferExt == ".o" || strings.HasSuffix(lib, ".o") || strings.HasPrefix(lib, "crt") {
 		base := strings.TrimSuffix(lib, ".o")
-		for _, sub := range []string{archLibSub(g.opts.TargetArch), "lib64", "lib"} {
-			candidate := filepath.Join(g.opts.SysrootDir, sub, base+".o")
+		subs := dedup([]string{archLibSub(g.opts.TargetArch), "lib64", "lib"})
+		if g.opts.SysrootDir != "" {
+			for _, sub := range subs {
+				candidate := filepath.Join(g.opts.SysrootDir, sub, base+".o")
+				if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() {
+					return []string{candidate}
+				}
+			}
+		}
+		for _, dir := range append(g.depLibDirs(), g.prebuiltLibDirs()...) {
+			candidate := filepath.Join(dir, base+".o")
 			if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() {
 				return []string{candidate}
 			}
@@ -2194,9 +2227,8 @@ func (g *Generator) staticArchiveFor(lib string, mod *eval.EvaluatedModule) (str
 
 	// Prebuilt archive on one of the linker search paths.
 	dirs := []string{g.libDir()}
-	if g.opts.PrebuiltLibDir != "" {
-		dirs = append(dirs, g.opts.PrebuiltLibDir)
-	}
+	dirs = append(dirs, g.prebuiltLibDirs()...)
+	dirs = append(dirs, g.depLibDirs()...)
 	dirs = append(dirs, linkerSearchDirs(mod.GetStringList("ldflags"))...)
 	dirs = append(dirs, linkerSearchDirs(g.opts.ExtraLdflags)...)
 	dirs = append(dirs, linkerSearchDirs(strings.Fields(os.Getenv("LDFLAGS")))...)
@@ -2267,19 +2299,36 @@ func (g *Generator) resolveLinkerArgs(mod *eval.EvaluatedModule) (ldflags []stri
 	ldDirs = append(ldDirs, bpLdDirs...)
 	ldDirs = append(ldDirs, envLdDirs...)
 
-	if g.opts.PrebuiltLibDir != "" {
-		ldDirs = append(ldDirs, "-L"+g.opts.PrebuiltLibDir)
+	if pbDirs := g.prebuiltLibDirs(); len(pbDirs) > 0 {
+		for _, pbDir := range pbDirs {
+			ldDirs = append(ldDirs, "-L"+pbDir)
+		}
 	} else {
 		ldDirs = append(ldDirs, "-L"+g.libDir())
 	}
 
 	var sysrootFlags []string
-	if !g.isHostModule(mod) && g.opts.SysrootDir != "" {
-		for _, sub := range []string{archLibSub(g.opts.TargetArch), "lib64", "lib"} {
-			sysLib := filepath.Join(g.opts.SysrootDir, sub)
-			if fi, err := os.Stat(sysLib); (err == nil && fi.IsDir()) || g.opts.AllowMissingDeps {
-				sysrootFlags = append(sysrootFlags, "-L"+sysLib, "-B"+sysLib)
-				break
+	if !g.isHostModule(mod) {
+		if g.opts.SysrootDir != "" {
+			for _, sub := range []string{archLibSub(g.opts.TargetArch), "lib64", "lib"} {
+				sysLib := filepath.Join(g.opts.SysrootDir, sub)
+				if fi, err := os.Stat(sysLib); (err == nil && fi.IsDir()) || g.opts.AllowMissingDeps {
+					sysrootFlags = append(sysrootFlags, "-L"+sysLib, "-B"+sysLib)
+					break
+				}
+			}
+		}
+		for _, depLib := range g.depLibDirs() {
+			sysrootFlags = append(sysrootFlags, "-L"+depLib)
+			if g.opts.NDKDir == "" && hasCrtObjects(depLib) {
+				sysrootFlags = append(sysrootFlags, "-B"+depLib)
+			}
+		}
+		if g.opts.NDKDir == "" {
+			for _, pbDir := range g.prebuiltLibDirs() {
+				if hasCrtObjects(pbDir) {
+					sysrootFlags = append(sysrootFlags, "-B"+pbDir)
+				}
 			}
 		}
 	}
@@ -2653,13 +2702,16 @@ func (g *Generator) resolveStaticLibPath(name string) string {
 		libName = "lib" + libName
 	}
 
-	// Check if the prebuilt archive exists in the sysroot
+	// Check if the prebuilt archive exists in the sysroot or DepRoots
 	var candidates []string
 	if g.opts.SysrootDir != "" {
 		for _, sub := range []string{archLibSub(g.opts.TargetArch), "lib64", "lib"} {
 			candidates = append(candidates, filepath.Join(g.opts.SysrootDir, sub, libName+".a"))
 			candidates = append(candidates, filepath.Join(g.opts.SysrootDir, "usr", sub, libName+".a"))
 		}
+	}
+	for _, depLib := range g.depLibDirs() {
+		candidates = append(candidates, filepath.Join(depLib, libName+".a"))
 	}
 	for _, cand := range candidates {
 		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
@@ -2818,4 +2870,28 @@ func (g *Generator) generateNdkLibrary(mod *eval.EvaluatedModule) ([]string, err
 	}
 
 	return []string{vsOut}, nil
+}
+
+func hasAnyFlag(targets []string, flagSets ...[]string) bool {
+	targetSet := make(map[string]bool, len(targets))
+	for _, t := range targets {
+		targetSet[t] = true
+	}
+	for _, fs := range flagSets {
+		for _, f := range fs {
+			if targetSet[f] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasCrtObjects(dir string) bool {
+	for _, name := range []string{"crtbegin_so.o", "crtbegin_dynamic.o"} {
+		if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && !fi.IsDir() {
+			return true
+		}
+	}
+	return false
 }

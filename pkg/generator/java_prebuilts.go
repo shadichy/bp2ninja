@@ -315,9 +315,14 @@ func (g *Generator) initPrebuiltJarIndex() {
 		}
 	}
 
-	// 2. PrebuiltLibDir
-	if g.opts.PrebuiltLibDir != "" {
-		g.scanDirForJars(g.opts.PrebuiltLibDir, 2, false)
+	// 2. PrebuiltLibDir and DepRoots
+	for _, libDir := range g.prebuiltLibDirs() {
+		g.scanDirForJars(libDir, 2, false)
+	}
+	for _, dep := range g.opts.DepRoots {
+		if dep != "" {
+			g.scanDirForJars(dep, 2, false)
+		}
 	}
 
 	// 3. In-tree extractive APEX prebuilts: ${TopDir}/prebuilts/target, host, external, misc (authentic platform precedence)

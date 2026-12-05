@@ -2,6 +2,8 @@ package generator
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -438,5 +440,180 @@ func TestJavaSystemModulesJlink(t *testing.T) {
 	out := buf.String()
 	if !strings.Contains(out, "build out/system_modules/core-system-modules: system_modules_jlink") {
 		t.Errorf("Expected system_modules_jlink edge, got:\n%s", out)
+	}
+}
+
+func TestTargetRttiDefaultAndOverrides(t *testing.T) {
+	var buf bytes.Buffer
+	nw := ninja.NewWriter(&buf)
+	opts := DefaultOptions(".", "out")
+	gen := New(opts, nw, nil)
+
+	mods := []*eval.EvaluatedModule{
+		{
+			Type: "cc_library_shared",
+			Name: "libdefault_nortti",
+			Properties: map[string]interface{}{
+				"name": "libdefault_nortti",
+				"srcs": []interface{}{"a.cpp", "cfile.c"},
+			},
+		},
+		{
+			Type: "cc_library_shared",
+			Name: "librtti_prop",
+			Properties: map[string]interface{}{
+				"name": "librtti_prop",
+				"rtti": true,
+				"srcs": []interface{}{"b.cpp"},
+			},
+		},
+		{
+			Type: "cc_library_shared",
+			Name: "librtti_explicit_flag",
+			Properties: map[string]interface{}{
+				"name":     "librtti_explicit_flag",
+				"cppflags": []interface{}{"-frtti"},
+				"srcs":     []interface{}{"c.cpp"},
+			},
+		},
+		{
+			Type: "cc_binary_host",
+			Name: "hosttool",
+			Properties: map[string]interface{}{
+				"name":           "hosttool",
+				"host_supported": true,
+				"srcs":           []interface{}{"h.cpp"},
+			},
+		},
+	}
+
+	if err := gen.Generate(mods); err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+
+	out := buf.String()
+
+	edgeSection := func(targetPrefix string) string {
+		idx := strings.Index(out, targetPrefix)
+		if idx < 0 {
+			t.Fatalf("Missing ninja edge %q", targetPrefix)
+		}
+		rest := out[idx:]
+		if end := strings.Index(rest[1:], "\nbuild "); end >= 0 {
+			return rest[:end+1]
+		}
+		return rest
+	}
+
+	cppNoRtti := edgeSection("build out/obj/libdefault_nortti/a.o:")
+	if !strings.Contains(cppNoRtti, "-fno-rtti") {
+		t.Errorf("Expected target C++ default -fno-rtti, got:\n%s", cppNoRtti)
+	}
+
+	cEdge := edgeSection("build out/obj/libdefault_nortti/cfile.o:")
+	if strings.Contains(cEdge, "-fno-rtti") || strings.Contains(cEdge, "-frtti") {
+		t.Errorf("C compilation must not receive RTTI flags, got:\n%s", cEdge)
+	}
+
+	rttiPropEdge := edgeSection("build out/obj/librtti_prop/b.o:")
+	if !strings.Contains(rttiPropEdge, "-frtti") || strings.Contains(rttiPropEdge, "-fno-rtti") {
+		t.Errorf("Expected rtti: true to emit -frtti without -fno-rtti, got:\n%s", rttiPropEdge)
+	}
+
+	rttiFlagEdge := edgeSection("build out/obj/librtti_explicit_flag/c.o:")
+	if !strings.Contains(rttiFlagEdge, "-frtti") || strings.Contains(rttiFlagEdge, "-fno-rtti") {
+		t.Errorf("Expected explicit -frtti to suppress -fno-rtti, got:\n%s", rttiFlagEdge)
+	}
+
+	hostEdge := edgeSection("build out/obj/hosttool/h.o:")
+	if strings.Contains(hostEdge, "-fno-rtti") {
+		t.Errorf("Host C++ must not force -fno-rtti, got:\n%s", hostEdge)
+	}
+}
+
+func TestPlatformLibcxxAndMultiDepRoots(t *testing.T) {
+	tmpDir := t.TempDir()
+	sysroot := filepath.Join(tmpDir, "bionic.dev")
+	libcxxRoot := filepath.Join(tmpDir, "ext.libcxx.dev")
+	extraPrebuilt1 := filepath.Join(tmpDir, "prebuilt1", "lib64")
+	extraPrebuilt2 := filepath.Join(tmpDir, "prebuilt2", "lib64")
+
+	for _, d := range []string{
+		filepath.Join(sysroot, "include"),
+		filepath.Join(sysroot, "lib64"),
+		filepath.Join(libcxxRoot, "usr", "include", "c++", "v1"),
+		filepath.Join(libcxxRoot, "include"),
+		filepath.Join(libcxxRoot, "lib64"),
+		extraPrebuilt1,
+		extraPrebuilt2,
+	} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(sysroot, "lib64", "crtbegin_so.o"), []byte{}, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(libcxxRoot, "lib64", "libc++.a"), []byte{}, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	nw := ninja.NewWriter(&buf)
+	opts := DefaultOptions(".", "out")
+	opts.SysrootDir = sysroot
+	opts.DepRoots = []string{sysroot, libcxxRoot}
+	opts.PrebuiltLibDir = extraPrebuilt1 + string(os.PathListSeparator) + extraPrebuilt2
+	gen := New(opts, nw, nil)
+
+	mod := &eval.EvaluatedModule{
+		Type: "cc_binary",
+		Name: "platform_bin",
+		Properties: map[string]interface{}{
+			"name":        "platform_bin",
+			"srcs":        []interface{}{"main.cpp"},
+			"static_libs": []interface{}{"libc++"},
+		},
+	}
+
+	if err := gen.Generate([]*eval.EvaluatedModule{mod}); err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+
+	out := buf.String()
+	cxxCompileIdx := strings.Index(out, "build out/obj/platform_bin/main.o:")
+	if cxxCompileIdx < 0 {
+		t.Fatalf("Missing cxx_compile edge, got:\n%s", out)
+	}
+	cxxEdge := out[cxxCompileIdx:]
+	if end := strings.Index(cxxEdge[1:], "\nbuild "); end >= 0 {
+		cxxEdge = cxxEdge[:end+1]
+	}
+
+	if !strings.Contains(cxxEdge, "-nostdinc++") {
+		t.Errorf("Expected -nostdinc++ for non-NDK platform C++, got:\n%s", cxxEdge)
+	}
+	cxxV1Flag := "-isystem " + filepath.Join(libcxxRoot, "usr", "include", "c++", "v1")
+	sysIdirafterFlag := "-idirafter " + filepath.Join(sysroot, "include")
+	idxCxx := strings.Index(cxxEdge, cxxV1Flag)
+	idxSys := strings.Index(cxxEdge, sysIdirafterFlag)
+	if idxCxx < 0 || idxSys < 0 || idxCxx > idxSys {
+		t.Errorf("Expected %q before %q in cxx_compile edge, got:\n%s", cxxV1Flag, sysIdirafterFlag, cxxEdge)
+	}
+
+	linkEdge := linkEdgeSection(out, "build out/bin/platform_bin: link_binary")
+	if linkEdge == "" {
+		t.Fatalf("Missing link_binary edge")
+	}
+	for _, want := range []string{
+		"-L" + extraPrebuilt1,
+		"-L" + extraPrebuilt2,
+		"-L" + filepath.Join(libcxxRoot, "lib64"),
+		"-B" + filepath.Join(sysroot, "lib64"),
+		"-l:libc++.a",
+	} {
+		if !strings.Contains(linkEdge, want) {
+			t.Errorf("Expected %q in link edge, got:\n%s", want, linkEdge)
+		}
 	}
 }

@@ -1118,10 +1118,16 @@ func main() {
 	// Dependency Blueprint trees named after the first -bp entry: their modules
 	// join this graph, so their exported static archives and shared libraries are
 	// buildable here without a prebuilt copy or a symlink into the build root.
+	var extraDepRoots []string
 	for _, inc := range extraBps {
 		incPath := inc
-		if fi, err := os.Stat(incPath); err == nil && fi.IsDir() {
-			incPath = filepath.Join(incPath, "Android.bp")
+		if fi, err := os.Stat(incPath); err == nil {
+			if fi.IsDir() {
+				extraDepRoots = append(extraDepRoots, filepath.Clean(incPath))
+				incPath = filepath.Join(incPath, "Android.bp")
+			} else {
+				extraDepRoots = append(extraDepRoots, filepath.Clean(filepath.Dir(incPath)))
+			}
 		}
 		fi, err := os.Stat(incPath)
 		if err != nil || fi.IsDir() {
@@ -1455,10 +1461,15 @@ func main() {
 	if activeNDK != nil {
 		opts.NDKDir = activeNDK.Path
 	}
+	resolvedSysroot, depRoots := resolveTargetSysrootAndDepRoots(
+		isHost, ndkPassed, sysrootDir, extraDepRoots,
+		os.Getenv("SYSROOT"), os.Getenv("DEPENDENCY_PATH"), arch,
+	)
 	opts.BpDir = rootDir
-	if sysrootDir != "" && !isHost {
-		opts.SysrootDir = sysrootDir
+	if resolvedSysroot != "" && !isHost {
+		opts.SysrootDir = resolvedSysroot
 	}
+	opts.DepRoots = depRoots
 	if prebuiltLibs != "" {
 		opts.PrebuiltLibDir = prebuiltLibs
 	}
@@ -1788,4 +1799,98 @@ func validateEnvironmentTools(
 			os.Exit(1)
 		}
 	}
+}
+
+func resolveTargetSysrootAndDepRoots(
+	isHost bool,
+	ndkPassed bool,
+	sysrootDir string,
+	extraDepRoots []string,
+	envSysroot string,
+	envDepPath string,
+	targetArch string,
+) (string, []string) {
+	if isHost {
+		return "", nil
+	}
+	var depRoots []string
+	seen := make(map[string]bool)
+	addRoot := func(r string) {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			return
+		}
+		r = filepath.Clean(r)
+		if seen[r] {
+			return
+		}
+		if fi, err := os.Stat(r); err == nil && fi.IsDir() {
+			seen[r] = true
+			depRoots = append(depRoots, r)
+		}
+	}
+	if envDepPath != "" {
+		for _, p := range filepath.SplitList(envDepPath) {
+			addRoot(p)
+		}
+	}
+	for _, p := range extraDepRoots {
+		addRoot(p)
+	}
+
+	// /apex/ is no longer a valid ambient sysroot when makeapex provides DEPENDENCY_PATH;
+	// if a caller still passes bare -sysroot /apex or a nonexistent /apex/... path,
+	// allow falling back to $SYSROOT or an authentic bionic sysroot in DEPENDENCY_PATH.
+	staleApexSysroot := ""
+	if !ndkPassed && sysrootDir != "" {
+		cleanSys := filepath.Clean(sysrootDir)
+		if cleanSys == "/apex" || strings.HasPrefix(cleanSys, "/apex/") {
+			hasMarkers := false
+			for _, m := range []string{"lib64/crtbegin_so.o", "lib/crtbegin_so.o", "include/android/api-level.h"} {
+				if fi, err := os.Stat(filepath.Join(cleanSys, m)); err == nil && !fi.IsDir() {
+					hasMarkers = true
+					break
+				}
+			}
+			if !hasMarkers {
+				staleApexSysroot = sysrootDir
+				sysrootDir = ""
+			}
+		}
+	}
+
+	if !ndkPassed && sysrootDir == "" {
+		if envSysroot = strings.TrimSpace(envSysroot); envSysroot != "" {
+			sysrootDir = filepath.Clean(envSysroot)
+		} else {
+			archLib := "lib64"
+			switch targetArch {
+			case "arm", "x86", "x32":
+				archLib = "lib"
+			}
+			markers := []string{
+				filepath.Join(archLib, "crtbegin_so.o"),
+				filepath.Join("lib64", "crtbegin_so.o"),
+				filepath.Join("lib", "crtbegin_so.o"),
+				filepath.Join("include", "android", "api-level.h"),
+			}
+			for _, dep := range depRoots {
+				found := false
+				for _, m := range markers {
+					if fi, err := os.Stat(filepath.Join(dep, m)); err == nil && !fi.IsDir() {
+						found = true
+						break
+					}
+				}
+				if found {
+					sysrootDir = dep
+					break
+				}
+			}
+		}
+		if sysrootDir == "" && staleApexSysroot != "" {
+			sysrootDir = staleApexSysroot
+		}
+	}
+	return sysrootDir, depRoots
 }
